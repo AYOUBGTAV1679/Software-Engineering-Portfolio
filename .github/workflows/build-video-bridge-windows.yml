@@ -4,50 +4,74 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "Scoreboard-GIF-Decoder/video_bridge.c"
-      - "Scoreboard-GIF-Decoder/scoreboard_gif_decoder.lua"
+      - "Scoreboard-GIF-Decoder/**"
       - ".github/workflows/build-video-bridge-windows.yml"
 
 jobs:
   build:
     runs-on: windows-2022
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
-      - name: Install FFmpeg
+
+      - name: Cache vcpkg installation
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-src
+          key: vcpkg-ffmpeg-x86-${{ runner.os }}-v1
+
+      - name: Install FFmpeg (x86)
         shell: pwsh
         run: |
           $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg-src"
-          if (Test-Path $vcpkg) { Remove-Item -Recurse -Force $vcpkg }
-          git clone --depth 1 https://github.com/microsoft/vcpkg $vcpkg
-          if ($LASTEXITCODE -ne 0) { throw "Could not clone vcpkg" }
-          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
-          & "$vcpkg\vcpkg.exe" install ffmpeg:x86-windows
+          if (!(Test-Path "$vcpkg\vcpkg.exe")) {
+            git clone --depth 1 https://github.com/microsoft/vcpkg $vcpkg
+            if ($LASTEXITCODE -ne 0) { throw "Could not clone vcpkg" }
+            & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+          }
+          & "$vcpkg\vcpkg.exe" install "ffmpeg[avcodec,avformat,swscale]:x86-windows" --clean-after-build
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
-      - name: Compile bridge and package runtime
+
+      - name: Compile bridge and assemble full package
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP "vcpkg-src\installed\x86-windows"
-          $out = Join-Path $PWD "video-bridge-package"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          cl /nologo /O2 /W4 /LD /I "$root\include" "Scoreboard-GIF-Decoder\video_bridge.c" /link "/LIBPATH:$root\lib" avformat.lib avcodec.lib avutil.lib swscale.lib "/OUT:$out\video_bridge.dll"
+          $package = Join-Path $PWD "SW-Scoreboard-Pro-Windows-x86"
+          New-Item -ItemType Directory -Force "$package\GTA-SA-root" | Out-Null
+          New-Item -ItemType Directory -Force "$package\moonloader\scripts" | Out-Null
+          New-Item -ItemType Directory -Force "$package\moonloader\lib" | Out-Null
+
+          cl /nologo /O2 /W4 /LD /I "$root\include" "Scoreboard-GIF-Decoder\video_bridge.c" /link "/LIBPATH:$root\lib" avformat.lib avcodec.lib avutil.lib swscale.lib "/OUT:$package\GTA-SA-root\video_bridge.dll"
           if ($LASTEXITCODE -ne 0) { throw "MSVC compilation/link failed" }
-          Copy-Item "$root\bin\*.dll" $out -ErrorAction SilentlyContinue
-          Copy-Item "Scoreboard-GIF-Decoder\video_bridge.c" $out
+
+          Copy-Item "$root\bin\*.dll" "$package\GTA-SA-root" -ErrorAction Stop
+          Copy-Item "Scoreboard-GIF-Decoder\scoreboard_gif_decoder.lua" "$package\moonloader\scripts\"
+          Copy-Item "Scoreboard-GIF-Decoder\gif_decoder_core.lua" "$package\moonloader\lib\"
+          Copy-Item "Scoreboard-GIF-Decoder\video_timing.lua" "$package\moonloader\lib\"
+
           @"
-          Windows x86 / MSVC / FFmpeg vcpkg x86-windows
-          DLL build only. MoonLoader + ImGui texture upload remains unverified.
-          "@ | Set-Content "$out\BUILD-INFO.txt"
-          Compress-Archive -Path "$out\*" -DestinationPath video-bridge-windows-x86.zip -Force
+          SW Scoreboard Pro - Windows x86 package
+          1. Copy GTA-SA-root contents beside gta_sa.exe.
+          2. Copy moonloader contents into your GTA San Andreas moonloader folder.
+          3. Start the game and inspect MoonLoader logs.
+          Native MP4 decoding bridge is built for 32-bit Windows.
+          In-game video playback and the ImGui texture upload path are NOT yet verified.
+          "@ | Set-Content "$package\README-INSTALL.txt"
+
+          Compress-Archive -Path "$package\*" -DestinationPath "$PWD\SW-Scoreboard-Pro-Windows-x86-Full-Package.zip" -Force
+
       - name: Smoke-test DLL exports and runtime loading (32-bit)
         shell: pwsh
         run: |
-          $dll = Join-Path $PWD "video-bridge-package\\video_bridge.dll"
-          $runtimeDlls = @(Get-ChildItem "video-bridge-package\\*.dll" -ErrorAction SilentlyContinue)
-          if ($runtimeDlls.Count -lt 2) { throw "Expected video_bridge.dll and bundled FFmpeg runtime DLLs; found $($runtimeDlls.Count) DLL(s)." }
+          $dll = Join-Path $PWD "SW-Scoreboard-Pro-Windows-x86\GTA-SA-root\video_bridge.dll"
+          $runtimeDlls = @(Get-ChildItem "SW-Scoreboard-Pro-Windows-x86\GTA-SA-root\*.dll")
+          if ($runtimeDlls.Count -lt 2) { throw "Expected bridge and FFmpeg runtime DLLs; found $($runtimeDlls.Count)." }
           $csharp = @'
           using System;
           using System.Runtime.InteropServices;
@@ -58,17 +82,14 @@ jobs:
           }
           public class Program {
               public static int Main(string[] args) {
-                  // Search the bridge DLL directory for its bundled FFmpeg dependencies.
-                  const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
-                  IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
+                  IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, 0x8);
                   if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
                   try {
                       string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
-                      foreach (string symbol in symbols) {
+                      foreach (string symbol in symbols)
                           if (NativeSmoke.GetProcAddress(module, symbol) == IntPtr.Zero) { Console.Error.WriteLine("Missing export: " + symbol); return 11; }
-                      }
                   } finally { NativeSmoke.FreeLibrary(module); }
-                  Console.WriteLine("32-bit DLL loaded; all six API exports found.");
+                  Console.WriteLine("32-bit DLL loaded; all six exports found.");
                   return 0;
               }
           }
@@ -76,12 +97,14 @@ jobs:
           $source = Join-Path $env:RUNNER_TEMP "native-smoke.cs"
           $exe = Join-Path $env:RUNNER_TEMP "native-smoke.exe"
           Set-Content -Path $source -Value $csharp -Encoding ASCII
-          $csc = Join-Path $env:WINDIR "Microsoft.NET\\Framework\\v4.0.30319\\csc.exe"
+          $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe"
           & $csc /nologo /platform:x86 /out:$exe $source
           if ($LASTEXITCODE -ne 0) { throw "Could not compile 32-bit smoke-test executable." }
           & $exe $dll
           if ($LASTEXITCODE -ne 0) { throw "32-bit DLL smoke test failed." }
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload full ZIP package
+        uses: actions/upload-artifact@v4
         with:
           name: SW-Scoreboard-Pro-Windows-x86-Full-Package
           path: SW-Scoreboard-Pro-Windows-x86-Full-Package.zip
