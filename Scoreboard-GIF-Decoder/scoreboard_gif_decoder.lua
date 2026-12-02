@@ -678,7 +678,7 @@ function loadCustomBackground()
 end
 
 local ofnCdefLoaded = false
-function openImageFileDialog()
+function openImageFileDialog(videoOnly)
 	if not ffiOk or not ffi then
 		return nil, "ffi is not available in this environment"
 	end
@@ -724,10 +724,10 @@ function openImageFileDialog()
 	end
 	local callOk, result = pcall(function()
 		local fileBuf = ffi.new("char[260]")
-		local filterStr = "Image and Video Files\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga;*.mp4\0All Files\0*.*\0\0"
+		local filterStr = videoOnly and "Video Files\0*.mp4\0All Files\0*.*\0\0" or "Image Files\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga\0All Files\0*.*\0\0"
 		local filterBuf = ffi.new("char[?]", #filterStr)
 		ffi.copy(filterBuf, filterStr, #filterStr)
-		local titleStr = "Select scoreboard image\0"
+		local titleStr = videoOnly and "Select scoreboard video\0" or "Select scoreboard image\0"
 		local titleBuf = ffi.new("char[?]", #titleStr)
 		ffi.copy(titleBuf, titleStr, #titleStr)
 		local ofn = ffi.new("OPENFILENAMEA")
@@ -941,8 +941,8 @@ function imgui.OnDrawFrame()
 			imgui.SetNextWindowSize(imgui.ImVec2(300, 350), imgui.Cond.FirstUseEver)
 			imgui.Begin('Control Panel', show_set_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.AlwaysAutoResize)
 
-			local tabNames = {'General', 'Colors', 'Image', 'Note'}
-			for i = 0, 3 do
+			local tabNames = {'General', 'Colors', 'Image', 'Video', 'Note'}
+			for i = 0, 4 do
 				if i > 0 then imgui.SameLine() end
 				local isActive = settingsTab.v == i
 				if isActive then
@@ -1180,6 +1180,45 @@ function imgui.OnDrawFrame()
 				imgui.TextDisabled('If a gif needs more time to finish, it waits before switching.')
 
 			elseif settingsTab.v == 3 then
+				imgui.TextColored(imgui.ImVec4(0.6, 0.75, 1.0, 1.0), 'Video backgrounds')
+				imgui.TextWrapped('Choose an MP4 file to use as an animated scoreboard background. Playback loops automatically.')
+				if imgui.Button('Browse for video...', imgui.ImVec2(-0.001, 0)) then
+					local picked, err = openImageFileDialog(true)
+					if picked and #picked > 0 then
+						customImgPathBuf.v = picked
+						browseDialogError = nil
+						addImgToList(picked)
+						selectImgFromList(picked)
+						customImgEnabled.v = true
+						allset.set.customImgEnabled = 1
+						inicfg.save(allset, "SW-Scoreboard-Pro")
+					elseif err then
+						browseDialogError = err
+					end
+				end
+				if browseDialogError then
+					imgui.TextColored(imgui.ImVec4(1.0, 0.4, 0.4, 1.0), 'Video picker unavailable: ' .. tostring(browseDialogError))
+				end
+				if isVideoPath(allset.set.customImgPath) then
+					imgui.Text('Selected video:')
+					imgui.TextWrapped(allset.set.customImgPath)
+					if videoLibOk then
+						imgui.TextColored(imgui.ImVec4(0.3, 0.9, 0.4, 1.0), 'Video bridge DLL loaded')
+					else
+						imgui.TextColored(imgui.ImVec4(1.0, 0.65, 0.25, 1.0), 'Video bridge DLL not loaded')
+					end
+					if videoPlayback.width > 0 and videoPlayback.height > 0 then
+						imgui.Text('Resolution: ' .. videoPlayback.width .. ' x ' .. videoPlayback.height)
+					end
+					imgui.TextDisabled('MP4 playback is experimental until verified in-game.')
+				else
+					imgui.TextDisabled('No MP4 video selected.')
+				end
+				if imgui.Checkbox('Use selected video as scoreboard background', customImgEnabled) then
+					allset.set.customImgEnabled = customImgEnabled.v and 1 or 0
+					inicfg.save(allset, "SW-Scoreboard-Pro")
+				end
+			elseif settingsTab.v == 4 then
 				imgui.TextColored(imgui.ImVec4(0.6, 0.75, 1.0, 1.0), 'Note')
 				imgui.PushItemWidth(-0.001)
 				if imgui.InputTextMultiline("##noteArea", notesBuf, imgui.ImVec2(0, 150)) then
