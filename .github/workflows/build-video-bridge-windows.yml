@@ -7,6 +7,7 @@ on:
       - feature/video-bridge-windows-build
     paths:
       - "Scoreboard-GIF-Decoder/video_bridge.c"
+      - "Scoreboard-GIF-Decoder/scoreboard_gif_decoder.lua"
       - ".github/workflows/build-video-bridge-windows.yml"
 
 jobs:
