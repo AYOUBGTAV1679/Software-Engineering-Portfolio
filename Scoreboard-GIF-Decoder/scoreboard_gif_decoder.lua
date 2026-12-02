@@ -300,6 +300,7 @@ if ffiOk then
 	ffi.cdef[[
 		void *video_open(const char *path);
 		int   video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts);
+		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
 		int   video_get_width(void *handle);
 		int   video_get_height(void *handle);
 		void  video_close(void *handle);
@@ -315,6 +316,7 @@ local videoPlayback = {
 	path = nil, handle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
 }
+local videoTextureApiOk = type(imgui.CreateTextureFromMemory) == "function"
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -382,12 +384,29 @@ function advanceVideoPlayback()
 	local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
 	videoPlayback.lastPts = hasValidPts and currentPts or nil
 
-	local ok, tex = pcall(imgui.CreateTextureFromRawBytes,
-		ffi.string(buf, bufSize), videoPlayback.width, videoPlayback.height)
-	-- NOTE: CreateTextureFromRawBytes is a placeholder name - confirm
-	-- the actual function your imgui build uses for "texture from a
-	-- raw RGBA byte buffer" and update this call if it differs.
-	if ok then
+	-- MoonLoader's ImGui renderer accepts encoded image memory. Convert
+	-- RGBA to BMP in native code, then upload through the supported API.
+	if not videoTextureApiOk then
+		videoPlayback.nextFrameDue = now + 1
+		if not videoPlayback.texture and notf then
+			notf.addNotification("This ImGui build has no CreateTextureFromMemory API.", 6)
+		end
+		return
+	end
+	local bmpCapacity = 54 + bufSize
+	local bmp = ffi.new("uint8_t[?]", bmpCapacity)
+	local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+		videoPlayback.height, bmp, bmpCapacity)
+	if bmpSize <= 0 then
+		videoPlayback.nextFrameDue = now + 0.25
+		return
+	end
+	local ok, tex = pcall(imgui.CreateTextureFromMemory, bmp, bmpSize)
+	if ok and tex then
+		if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
+			pcall(imgui.ReleaseTexture, videoPlayback.texture)
+		end
+		videoPlayback.texture = tex
 		customBackground = tex
 	end
 
@@ -402,6 +421,10 @@ function loadVideoBackground(path)
 		return false
 	end
 
+	if not videoTextureApiOk then
+		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromMemory.", 6) end
+		return false
+	end
 	local handle = videoLib.video_open(path)
 	if isNullVideoHandle(handle) then
 		customImgLoadError = true
