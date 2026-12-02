@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 120
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +25,10 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/vcpkg-src
-          key: vcpkg-ffmpeg-x86-${{ runner.os }}-v1
+            ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-ffmpeg-x86-${{ runner.os }}-v2
+          restore-keys: |
+            vcpkg-ffmpeg-x86-${{ runner.os }}-
 
       - name: Install FFmpeg (x86)
         shell: pwsh
