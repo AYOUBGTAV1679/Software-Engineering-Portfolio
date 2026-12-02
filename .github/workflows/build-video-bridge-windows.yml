@@ -19,8 +19,9 @@ jobs:
       - name: Install FFmpeg
         shell: pwsh
         run: |
-          $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg"
-          git clone https://github.com/microsoft/vcpkg $vcpkg
+          $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg-src"
+          if (Test-Path $vcpkg) { Remove-Item -Recurse -Force $vcpkg }
+          git clone --depth 1 https://github.com/microsoft/vcpkg $vcpkg
           if ($LASTEXITCODE -ne 0) { throw "Could not clone vcpkg" }
           & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
@@ -41,13 +42,13 @@ jobs:
           DLL build only. MoonLoader + ImGui texture upload remains unverified.
           "@ | Set-Content "$out\BUILD-INFO.txt"
           Compress-Archive -Path "$out\*" -DestinationPath video-bridge-windows-x86.zip -Force
-      - name: Smoke-test DLL exports and runtime loading
+      - name: Smoke-test DLL exports and runtime loading (32-bit)
         shell: pwsh
         run: |
           $dll = Join-Path $PWD "video-bridge-package\\video_bridge.dll"
           $runtimeDlls = @(Get-ChildItem "video-bridge-package\\*.dll" -ErrorAction SilentlyContinue)
           if ($runtimeDlls.Count -lt 2) { throw "Expected video_bridge.dll and bundled FFmpeg runtime DLLs; found $($runtimeDlls.Count) DLL(s)." }
-          Add-Type -TypeDefinition @'
+          $csharp = @'
           using System;
           using System.Runtime.InteropServices;
           public static class NativeSmoke {
@@ -55,15 +56,29 @@ jobs:
               [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr module, string name);
               [DllImport("kernel32", SetLastError=true)] public static extern bool FreeLibrary(IntPtr module);
           }
+          public class Program {
+              public static int Main(string[] args) {
+                  IntPtr module = NativeSmoke.LoadLibrary(args[0]);
+                  if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
+                  try {
+                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
+                      foreach (string symbol in symbols) {
+                          if (NativeSmoke.GetProcAddress(module, symbol) == IntPtr.Zero) { Console.Error.WriteLine("Missing export: " + symbol); return 11; }
+                      }
+                  } finally { NativeSmoke.FreeLibrary(module); }
+                  Console.WriteLine("32-bit DLL loaded; all six API exports found.");
+                  return 0;
+              }
+          }
           '@
-          $module = [NativeSmoke]::LoadLibrary($dll)
-          if ($module -eq [IntPtr]::Zero) { throw "LoadLibrary failed for video_bridge.dll (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))." }
-          try {
-            foreach ($symbol in @("video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close")) {
-              if ([NativeSmoke]::GetProcAddress($module, $symbol) -eq [IntPtr]::Zero) { throw "Missing exported symbol: $symbol" }
-            }
-          } finally { [void][NativeSmoke]::FreeLibrary($module) }
-          "DLL loaded and all six public API symbols were found." | Write-Host
+          $source = Join-Path $env:RUNNER_TEMP "native-smoke.cs"
+          $exe = Join-Path $env:RUNNER_TEMP "native-smoke.exe"
+          Set-Content -Path $source -Value $csharp -Encoding ASCII
+          $csc = Join-Path $env:WINDIR "Microsoft.NET\\Framework\\v4.0.30319\\csc.exe"
+          & $csc /nologo /platform:x86 /out:$exe $source
+          if ($LASTEXITCODE -ne 0) { throw "Could not compile 32-bit smoke-test executable." }
+          & $exe $dll
+          if ($LASTEXITCODE -ne 0) { throw "32-bit DLL smoke test failed." }
       - uses: actions/upload-artifact@v4
         with:
           name: video-bridge-windows-x86
