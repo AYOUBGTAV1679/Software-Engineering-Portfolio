@@ -952,7 +952,7 @@ function imgui.OnDrawFrame()
 					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.20, 0.20, 0.24, 0.6))
 					imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.28, 0.28, 0.34, 0.8))
 				end
-				if imgui.Button(tabNames[i + 1], imgui.ImVec2(66, 24)) then
+				if imgui.Button(tabNames[i + 1], imgui.ImVec2(54, 24)) then
 					settingsTab.v = i
 				end
 				imgui.PopStyleColor(2)
