@@ -630,15 +630,24 @@ function advanceGifPlayback()
 end
 
 function loadCustomBackground()
+	-- Release the previous native decoder and video texture when switching
+	-- backgrounds; otherwise every video selection can leak GPU memory.
+	if videoPlayback.handle and videoLibOk then
+		pcall(videoLib.video_close, videoPlayback.handle)
+		videoPlayback.handle = nil
+	end
+	if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
+		pcall(imgui.ReleaseTexture, videoPlayback.texture)
+	end
+	videoPlayback.texture = nil
+	videoPlayback.width = 0
+	videoPlayback.height = 0
+	videoPlayback.nextFrameDue = 0
+	videoPlayback.lastPts = nil
 	customBackground = nil
 	customImgLoadError = false
 	gifPlayback.path = nil
 	videoPlayback.path = nil
-	if videoPlayback.handle and videoLibOk then
-		videoLib.video_close(videoPlayback.handle)
-		videoPlayback.handle = nil
-	end
-	videoPlayback.lastPts = nil
 	if allset.set.customImgPath and #allset.set.customImgPath > 0 then
 		if doesFileExist(allset.set.customImgPath) then
 			if isGifPath(allset.set.customImgPath) then
