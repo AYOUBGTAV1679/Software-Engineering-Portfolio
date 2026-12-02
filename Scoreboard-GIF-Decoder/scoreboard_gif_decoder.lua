@@ -317,7 +317,8 @@ local videoPlayback = {
 	path = nil, handle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
 }
-local videoTextureApiOk = type(imgui.CreateTextureFromMemory) == "function"
+local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
+local videoFrameSerial = 0
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -385,12 +386,14 @@ function advanceVideoPlayback()
 	local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
 	videoPlayback.lastPts = hasValidPts and currentPts or nil
 
-	-- MoonLoader's ImGui renderer accepts encoded image memory. Convert
-	-- RGBA to BMP in native code, then upload through the supported API.
+	-- Use the same file-based texture API already used by the working
+	-- static-image and GIF paths. CreateTextureFromMemory is not consistently
+	-- exposed by MoonLoader's Dear ImGui builds and its FFI-pointer signature
+	-- differs between wrappers.
 	if not videoTextureApiOk then
 		videoPlayback.nextFrameDue = now + 1
 		if not videoPlayback.texture and notf then
-			notf.addNotification("This ImGui build has no CreateTextureFromMemory API.", 6)
+			notf.addNotification("This ImGui build has no CreateTextureFromFile API.", 6)
 		end
 		return
 	end
@@ -400,15 +403,45 @@ function advanceVideoPlayback()
 		videoPlayback.height, bmp, bmpCapacity)
 	if bmpSize <= 0 then
 		videoPlayback.nextFrameDue = now + 0.25
+		if not videoPlayback.errorNotified and notf then
+			videoPlayback.errorNotified = true
+			notf.addNotification("Could not convert the decoded video frame to BMP.", 6)
+		end
 		return
 	end
-	local ok, tex = pcall(imgui.CreateTextureFromMemory, bmp, bmpSize)
-	if ok and tex then
-		if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
-			pcall(imgui.ReleaseTexture, videoPlayback.texture)
+
+	videoFrameSerial = videoFrameSerial + 1
+	local framePath = themsDir .. "\\\\video-frame-" .. tostring(videoFrameSerial) .. ".bmp"
+	local frameFile = io.open(framePath, "wb")
+	if not frameFile then
+		videoPlayback.nextFrameDue = now + 0.5
+		if not videoPlayback.errorNotified and notf then
+			videoPlayback.errorNotified = true
+			notf.addNotification("Could not write the temporary video frame.", 6)
 		end
+		return
+	end
+	frameFile:write(ffi.string(bmp, bmpSize))
+	frameFile:close()
+
+	local ok, tex = pcall(imgui.CreateTextureFromFile, framePath)
+	if ok and tex then
+		local oldTexture = videoPlayback.texture
+		local oldFramePath = videoPlayback.framePath
 		videoPlayback.texture = tex
+		videoPlayback.framePath = framePath
 		customBackground = tex
+		if oldTexture and type(imgui.ReleaseTexture) == "function" then
+			pcall(imgui.ReleaseTexture, oldTexture)
+		end
+		if oldFramePath then os.remove(oldFramePath) end
+	else
+		os.remove(framePath)
+		videoPlayback.nextFrameDue = now + 0.25
+		if not videoPlayback.errorNotified and notf then
+			videoPlayback.errorNotified = true
+			notf.addNotification("ImGui could not create a texture from the decoded video frame.", 6)
+		end
 	end
 
 	videoPlayback.nextFrameDue = now + frameDelay
@@ -423,7 +456,7 @@ function loadVideoBackground(path)
 	end
 
 	if not videoTextureApiOk then
-		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromMemory.", 6) end
+		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromFile.", 6) end
 		return false
 	end
 	local handle = videoLib.video_open(path)
