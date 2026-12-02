@@ -1,0 +1,66 @@
+name: Build Video Bridge for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/video-bridge-windows-build
+    paths:
+      - "Scoreboard-GIF-Decoder/video_bridge.c"
+      - ".github/workflows/build-video-bridge-windows.yml"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install FFmpeg development libraries
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
+            throw "vcpkg was not found on this runner."
+          }
+          & "$env:VCPKG_ROOT\vcpkg.exe" install ffmpeg:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed." }
+
+      - name: Build native bridge DLL
+        shell: pwsh
+        run: |
+          $triplet = Join-Path $env:VCPKG_ROOT "installed\x64-windows"
+          $include = Join-Path $triplet "include"
+          $lib = Join-Path $triplet "lib"
+          $out = Join-Path $PWD "video-bridge-package"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          cl /nologo /O2 /W4 /LD /I "$include" "Scoreboard-GIF-Decoder\video_bridge.c" /link "/LIBPATH:$lib" avformat.lib avcodec.lib avutil.lib swscale.lib "/OUT:$out\video_bridge.dll"
+          if ($LASTEXITCODE -ne 0) { throw "MSVC compilation/link failed." }
+
+          $bin = Join-Path $triplet "bin"
+          if (Test-Path $bin) {
+            Copy-Item "$bin\*.dll" $out -ErrorAction SilentlyContinue
+          }
+          Copy-Item "Scoreboard-GIF-Decoder\video_bridge.c" $out
+          @"
+          Platform: Windows x64
+          Compiler: MSVC
+          FFmpeg package: vcpkg x64-windows
+          Output: video_bridge.dll and runtime DLL dependencies
+          Note: This build does not prove MoonLoader/ImGui texture upload compatibility.
+          "@ | Set-Content (Join-Path $out "BUILD-INFO.txt")
+
+          Compress-Archive -Path "$out\*" -DestinationPath "video-bridge-windows-x64.zip" -Force
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-bridge-windows-x64
+          path: video-bridge-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
