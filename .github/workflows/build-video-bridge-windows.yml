@@ -83,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "32-bit DLL smoke test failed." }
       - uses: actions/upload-artifact@v4
         with:
-          name: video-bridge-windows-x86
-          path: video-bridge-windows-x86.zip
+          name: SW-Scoreboard-Pro-Windows-x86-Full-Package
+          path: SW-Scoreboard-Pro-Windows-x86-Full-Package.zip
           if-no-files-found: error
           retention-days: 30
