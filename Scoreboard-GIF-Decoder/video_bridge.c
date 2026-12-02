@@ -259,6 +259,56 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
     }
 }
 
+
+/* Convert one decoded RGBA frame to a top-down 32-bit BMP in caller memory.
+ * Returns the number of bytes written, or 0 when the output buffer is too small.
+ * BMP is used because MoonLoader's ImGui wrapper exposes CreateTextureFromMemory,
+ * not a raw-RGBA texture constructor.
+ */
+static void write_u16_le(uint8_t *p, uint16_t value) {
+    p[0] = (uint8_t)(value & 0xff);
+    p[1] = (uint8_t)((value >> 8) & 0xff);
+}
+
+static void write_u32_le(uint8_t *p, uint32_t value) {
+    p[0] = (uint8_t)(value & 0xff);
+    p[1] = (uint8_t)((value >> 8) & 0xff);
+    p[2] = (uint8_t)((value >> 16) & 0xff);
+    p[3] = (uint8_t)((value >> 24) & 0xff);
+}
+
+API int video_rgba_to_bmp(const uint8_t *rgba, int width, int height,
+                          uint8_t *out_bmp, int out_capacity) {
+    if (!rgba || !out_bmp || width <= 0 || height <= 0
+        || (int64_t)width * height > VIDEO_MAX_PIXELS) return 0;
+
+    int64_t pixel_bytes = (int64_t)width * height * 4;
+    int64_t total_bytes = 54 + pixel_bytes;
+    if (total_bytes > INT32_MAX || out_capacity < total_bytes) return 0;
+
+    memset(out_bmp, 0, 54);
+    out_bmp[0] = 'B';
+    out_bmp[1] = 'M';
+    write_u32_le(out_bmp + 2, (uint32_t)total_bytes);
+    write_u32_le(out_bmp + 10, 54);
+    write_u32_le(out_bmp + 14, 40);
+    write_u32_le(out_bmp + 18, (uint32_t)width);
+    write_u32_le(out_bmp + 22, (uint32_t)(-(int32_t)height));
+    write_u16_le(out_bmp + 26, 1);
+    write_u16_le(out_bmp + 28, 32);
+    write_u32_le(out_bmp + 34, (uint32_t)pixel_bytes);
+
+    uint8_t *dst = out_bmp + 54;
+    int64_t pixels = (int64_t)width * height;
+    for (int64_t i = 0; i < pixels; ++i) {
+        dst[i * 4 + 0] = rgba[i * 4 + 2];
+        dst[i * 4 + 1] = rgba[i * 4 + 1];
+        dst[i * 4 + 2] = rgba[i * 4 + 0];
+        dst[i * 4 + 3] = rgba[i * 4 + 3];
+    }
+    return (int)total_bytes;
+}
+
 API int video_get_width(void *handle) {
     VideoHandle *v = (VideoHandle *)handle;
     return v ? v->width : 0;
