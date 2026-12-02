@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "Scoreboard-GIF-Decoder/video_bridge.c"
+      - "Scoreboard-GIF-Decoder/scoreboard_gif_decoder.lua"
       - ".github/workflows/build-video-bridge-windows.yml"
 
 jobs:
@@ -18,13 +19,17 @@ jobs:
       - name: Install FFmpeg
         shell: pwsh
         run: |
-          if (-not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) { throw "vcpkg not found" }
-          & "$env:VCPKG_ROOT\vcpkg.exe" install ffmpeg:x86-windows
+          $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg"
+          git clone https://github.com/microsoft/vcpkg $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw "Could not clone vcpkg" }
+          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+          & "$vcpkg\vcpkg.exe" install ffmpeg:x86-windows
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
       - name: Compile bridge and package runtime
         shell: pwsh
         run: |
-          $root = Join-Path $env:VCPKG_ROOT "installed\x86-windows"
+          $root = Join-Path $env:RUNNER_TEMP "vcpkg\installed\x86-windows"
           $out = Join-Path $PWD "video-bridge-package"
           New-Item -ItemType Directory -Force $out | Out-Null
           cl /nologo /O2 /W4 /LD /I "$root\include" "Scoreboard-GIF-Decoder\video_bridge.c" /link "/LIBPATH:$root\lib" avformat.lib avcodec.lib avutil.lib swscale.lib "/OUT:$out\video_bridge.dll"
