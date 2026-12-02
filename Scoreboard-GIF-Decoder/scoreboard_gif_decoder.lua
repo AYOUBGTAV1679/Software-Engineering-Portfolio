@@ -724,7 +724,7 @@ function openImageFileDialog()
 	end
 	local callOk, result = pcall(function()
 		local fileBuf = ffi.new("char[260]")
-		local filterStr = "Image Files\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga\0All Files\0*.*\0\0"
+		local filterStr = "Image and Video Files\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tga;*.mp4\0All Files\0*.*\0\0"
 		local filterBuf = ffi.new("char[?]", #filterStr)
 		ffi.copy(filterBuf, filterStr, #filterStr)
 		local titleStr = "Select scoreboard image\0"
