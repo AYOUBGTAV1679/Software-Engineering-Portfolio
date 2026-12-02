@@ -411,7 +411,7 @@ function advanceVideoPlayback()
 	end
 
 	videoFrameSerial = videoFrameSerial + 1
-	local framePath = themsDir .. "\\\\video-frame-" .. tostring(videoFrameSerial) .. ".bmp"
+	local framePath = themsDir .. "\\video-frame-" .. tostring(videoFrameSerial) .. ".bmp"
 	local frameFile = io.open(framePath, "wb")
 	if not frameFile then
 		videoPlayback.nextFrameDue = now + 0.5
