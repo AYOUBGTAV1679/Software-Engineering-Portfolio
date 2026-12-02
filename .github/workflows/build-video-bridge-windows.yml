@@ -19,7 +19,7 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
+          arch: x86
 
       - name: Install FFmpeg development libraries
         shell: pwsh
@@ -27,13 +27,13 @@ jobs:
           if (-not (Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
             throw "vcpkg was not found on this runner."
           }
-          & "$env:VCPKG_ROOT\vcpkg.exe" install ffmpeg:x64-windows
+          & "$env:VCPKG_ROOT\vcpkg.exe" install ffmpeg:x86-windows
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed." }
 
       - name: Build native bridge DLL
         shell: pwsh
         run: |
-          $triplet = Join-Path $env:VCPKG_ROOT "installed\x64-windows"
+          $triplet = Join-Path $env:VCPKG_ROOT "installed\x86-windows"
           $include = Join-Path $triplet "include"
           $lib = Join-Path $triplet "lib"
           $out = Join-Path $PWD "video-bridge-package"
@@ -48,19 +48,19 @@ jobs:
           }
           Copy-Item "Scoreboard-GIF-Decoder\video_bridge.c" $out
           @"
-          Platform: Windows x64
+          Platform: Windows x86
           Compiler: MSVC
-          FFmpeg package: vcpkg x64-windows
+          FFmpeg package: vcpkg x86-windows
           Output: video_bridge.dll and runtime DLL dependencies
           Note: This build does not prove MoonLoader/ImGui texture upload compatibility.
           "@ | Set-Content (Join-Path $out "BUILD-INFO.txt")
 
-          Compress-Archive -Path "$out\*" -DestinationPath "video-bridge-windows-x64.zip" -Force
+          Compress-Archive -Path "$out\*" -DestinationPath "video-bridge-windows-x86.zip" -Force
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: video-bridge-windows-x64
-          path: video-bridge-windows-x64.zip
+          name: video-bridge-windows-x86
+          path: video-bridge-windows-x86.zip
           if-no-files-found: error
           retention-days: 30
