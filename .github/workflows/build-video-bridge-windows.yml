@@ -41,6 +41,29 @@ jobs:
           DLL build only. MoonLoader + ImGui texture upload remains unverified.
           "@ | Set-Content "$out\BUILD-INFO.txt"
           Compress-Archive -Path "$out\*" -DestinationPath video-bridge-windows-x86.zip -Force
+      - name: Smoke-test DLL exports and runtime loading
+        shell: pwsh
+        run: |
+          $dll = Join-Path $PWD "video-bridge-package\\video_bridge.dll"
+          $runtimeDlls = @(Get-ChildItem "video-bridge-package\\*.dll" -ErrorAction SilentlyContinue)
+          if ($runtimeDlls.Count -lt 2) { throw "Expected video_bridge.dll and bundled FFmpeg runtime DLLs; found $($runtimeDlls.Count) DLL(s)." }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class NativeSmoke {
+              [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibrary(string path);
+              [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr module, string name);
+              [DllImport("kernel32", SetLastError=true)] public static extern bool FreeLibrary(IntPtr module);
+          }
+          '@
+          $module = [NativeSmoke]::LoadLibrary($dll)
+          if ($module -eq [IntPtr]::Zero) { throw "LoadLibrary failed for video_bridge.dll (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))." }
+          try {
+            foreach ($symbol in @("video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close")) {
+              if ([NativeSmoke]::GetProcAddress($module, $symbol) -eq [IntPtr]::Zero) { throw "Missing exported symbol: $symbol" }
+            }
+          } finally { [void][NativeSmoke]::FreeLibrary($module) }
+          "DLL loaded and all six public API symbols were found." | Write-Host
       - uses: actions/upload-artifact@v4
         with:
           name: video-bridge-windows-x86
