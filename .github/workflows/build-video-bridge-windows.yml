@@ -30,7 +30,7 @@ jobs:
       - name: Compile bridge and package runtime
         shell: pwsh
         run: |
-          $root = Join-Path $env:RUNNER_TEMP "vcpkg\installed\x86-windows"
+          $root = Join-Path $env:RUNNER_TEMP "vcpkg-src\installed\x86-windows"
           $out = Join-Path $PWD "video-bridge-package"
           New-Item -ItemType Directory -Force $out | Out-Null
           cl /nologo /O2 /W4 /LD /I "$root\include" "Scoreboard-GIF-Decoder\video_bridge.c" /link "/LIBPATH:$root\lib" avformat.lib avcodec.lib avutil.lib swscale.lib "/OUT:$out\video_bridge.dll"
