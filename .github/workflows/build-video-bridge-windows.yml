@@ -52,13 +52,15 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class NativeSmoke {
-              [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibrary(string path);
+              [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
               [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr module, string name);
               [DllImport("kernel32", SetLastError=true)] public static extern bool FreeLibrary(IntPtr module);
           }
           public class Program {
               public static int Main(string[] args) {
-                  IntPtr module = NativeSmoke.LoadLibrary(args[0]);
+                  // Search the bridge DLL directory for its bundled FFmpeg dependencies.
+                  const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+                  IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
                   if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
                   try {
                       string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
