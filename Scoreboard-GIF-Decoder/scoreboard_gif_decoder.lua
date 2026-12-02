@@ -295,6 +295,7 @@ end
 -- silently does nothing and every other background type (static
 -- image, GIF) is completely unaffected.
 --------------------------------------------------------------
+local VideoTiming = require 'video_timing'
 local videoLibOk, videoLib = false, nil
 if ffiOk then
 	ffi.cdef[[
@@ -463,7 +464,6 @@ local function gifPathHash(path)
 end
 
 local gifDecoder = require 'gif_decoder_core'
-local VideoTiming = require 'video_timing'
 
 local function gifDecodeFile(path)
 	local f = io.open(path, "rb")
