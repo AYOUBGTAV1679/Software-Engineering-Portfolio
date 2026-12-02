@@ -377,8 +377,15 @@ function advanceVideoPlayback()
 		videoPlayback.nextFrameDue = now + (1 / 30)
 		return
 	elseif result ~= 1 then
-		-- Avoid calling a failed native decoder on every rendered frame.
-		videoPlayback.nextFrameDue = now + 0.25
+		-- A negative result is a decoder failure, not end-of-stream.
+		-- Report it once instead of silently leaving the background blank.
+		videoPlayback.nextFrameDue = now + 0.5
+		if result < 0 and not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then
+				notf.addNotification("FFmpeg failed while decoding the next MP4 frame.", 7)
+			end
+		end
 		return
 	end
 
@@ -485,6 +492,8 @@ function loadVideoBackground(path)
 	videoPlayback.height = height
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
+	videoPlayback.decodeErrorNotified = false
+	videoPlayback.errorNotified = false
 	return true
 end
 
