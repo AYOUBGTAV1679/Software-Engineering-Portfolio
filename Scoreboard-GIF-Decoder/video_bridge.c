@@ -291,6 +291,7 @@ typedef struct {
     volatile LONG stop;
     volatile LONG status; /* 0=opening, 1=ready, -1=error */
     volatile LONG eof;
+    volatile LONG failed;
     VideoHandle *decoder;
     int width;
     int height;
@@ -320,7 +321,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
         a->slots[i].rgba = (uint8_t *)malloc((size_t)a->frame_bytes);
         if (!a->slots[i].rgba) {
             for (int j = 0; j < i; ++j) free(a->slots[j].rgba);
-            video_close(decoder);
+            video_release(decoder);
             InterlockedExchange(&a->status, -1);
             InterlockedExchange(&a->eof, 1);
             return 0;
@@ -330,7 +331,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
     uint8_t *scratch = (uint8_t *)malloc((size_t)a->frame_bytes);
     if (!scratch) {
         for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) free(a->slots[i].rgba);
-        video_close(decoder);
+        video_release(decoder);
         InterlockedExchange(&a->status, -1);
         InterlockedExchange(&a->eof, 1);
         return 0;
@@ -362,13 +363,13 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
         } else if (result == 0) {
             break;
         } else {
-            InterlockedExchange(&a->status, -1);
+            InterlockedExchange(&a->failed, 1);
             break;
         }
     }
 
     free(scratch);
-    video_close(decoder);
+    video_release(decoder);
     a->decoder = NULL;
     InterlockedExchange(&a->eof, 1);
     return 0;
@@ -414,7 +415,7 @@ API int video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *
 
     EnterCriticalSection(&a->lock);
     if (a->count == 0) {
-        int failed = video_async_status(a) < 0;
+        int failed = InterlockedCompareExchange(&a->failed, 0, 0) != 0;
         LeaveCriticalSection(&a->lock);
         return failed ? -1 : 0;
     }
