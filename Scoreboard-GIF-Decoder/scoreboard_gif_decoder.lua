@@ -400,8 +400,10 @@ local function prepareAsyncVideoBuffers()
 	if status < 0 then
 		if not videoPlayback.decodeErrorNotified then
 			videoPlayback.decodeErrorNotified = true
-			if notf then notf.addNotification("FFmpeg could not open or decode this MP4.", 7) end
+			if notf then notf.addNotification("FFmpeg could not open this MP4.", 7) end
 		end
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
 		return false
 	end
 	if videoPlayback.rgbaBuffer and videoPlayback.bmpBuffer then return true end
