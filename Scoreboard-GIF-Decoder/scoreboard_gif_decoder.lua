@@ -789,7 +789,7 @@ function loadVideoBackground(path)
 		return false
 	end
 	videoPlayback.asyncHandle = handle
-	if notf then notf.addNotification("Preparing MP4 frame cache in the background. First playback starts after caching.", 6) end
+	if notf then notf.addNotification("Preparing an 8-second MP4 prebuffer. Playback starts when the buffer is ready.", 6) end
 	return true
 end
 
