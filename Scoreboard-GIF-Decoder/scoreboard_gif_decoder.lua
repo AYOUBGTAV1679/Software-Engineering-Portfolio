@@ -464,6 +464,18 @@ local function videoManifestPath(dir)
 	return dir .. "manifest.txt"
 end
 
+-- Shared file-size helper must be declared before both MP4 and GIF cache code.
+-- A later local declaration is not visible to functions defined above it in Lua.
+local function getFileSize(path)
+	if type(path) ~= "string" or path == "" then return nil end
+	local file, openError = io.open(path, "rb")
+	if not file then return nil, openError end
+	local ok, size = pcall(function() return file:seek("end") end)
+	file:close()
+	if not ok or type(size) ~= "number" then return nil end
+	return size
+end
+
 local function loadVideoDiskManifest(path, dir)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
@@ -753,14 +765,6 @@ end
 -- automatically if the source file's size changes.
 local function gifManifestPath(frameDir)
 	return frameDir .. "manifest.txt"
-end
-
-local function getFileSize(path)
-	local f = io.open(path, "rb")
-	if not f then return nil end
-	local size = f:seek("end")
-	f:close()
-	return size
 end
 
 local function loadGifManifest(path, frameDir)
