@@ -103,7 +103,7 @@ jobs:
                   IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, 0x8);
                   if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
                   try {
-                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
+                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close", "video_async_open", "video_async_status", "video_async_width", "video_async_height", "video_async_poll", "video_async_finished", "video_async_close" };
                       foreach (string symbol in symbols)
                           if (NativeSmoke.GetProcAddress(module, symbol) == IntPtr.Zero) { Console.Error.WriteLine("Missing export: " + symbol); return 11; }
                   } finally { NativeSmoke.FreeLibrary(module); }
