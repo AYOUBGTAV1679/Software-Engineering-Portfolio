@@ -397,10 +397,6 @@ function advanceVideoPlayback()
 	local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
 	videoPlayback.lastPts = hasValidPts and currentPts or nil
 
-	-- Use the same file-based texture API already used by the working
-	-- static-image and GIF paths. CreateTextureFromMemory is not consistently
-	-- exposed by MoonLoader's Dear ImGui builds and its FFI-pointer signature
-	-- differs between wrappers.
 	if not videoTextureMemoryApiOk and not videoTextureFileApiOk then
 		videoPlayback.nextFrameDue = now + 1
 		if not videoPlayback.texture and notf then
@@ -420,7 +416,6 @@ function advanceVideoPlayback()
 		return
 	end
 
-	-- Reuse one temporary BMP slot instead of creating a new disk file per frame.
 	-- Prefer the native in-memory texture API. The previous implementation
 	-- wrote every decoded frame to disk and synchronously re-opened that BMP,
 	-- adding avoidable filesystem and image-decoding work to every game frame.
