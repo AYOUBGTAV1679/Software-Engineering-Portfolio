@@ -61,7 +61,7 @@ jobs:
           )
 
           if [ "${#lua_files[@]}" -ne 31 ]; then
-            printf 'Expected 31 Lua files, found %s\n' "${#lua_files[@]}"
+            printf 'Expected 33 Lua files, found %s\n' "${#lua_files[@]}"
             exit 1
           fi
 
@@ -102,6 +102,9 @@ jobs:
 
       - name: Run video timestamp helper regression tests
         run: cd Scoreboard-GIF-Decoder && lua5.4 tests/test_video_timing.lua
+
+      - name: Run bounded video frame cache tests
+        run: cd Scoreboard-GIF-Decoder && lua5.4 tests/video_frame_cache_selftest.lua
 
       - name: Run AI provider error classifier tests
         run: cd Threaded-AI-Chat-API && lua5.4 tests/test_provider_error_classifier.lua
