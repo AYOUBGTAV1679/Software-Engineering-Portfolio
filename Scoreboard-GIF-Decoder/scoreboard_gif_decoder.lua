@@ -322,7 +322,7 @@ local videoPlayback = {
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
-	cacheBuilding = false, cacheBytes = 0, cacheSourceSize = 0,
+	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -516,6 +516,7 @@ local function startVideoDiskCache(path)
 		videoPlayback.width, videoPlayback.height = cached.width, cached.height
 		videoPlayback.diskFrameIndex = 1
 		videoPlayback.cacheBuilding = false
+		videoPlayback.cacheReady = true
 		videoPlayback.nextFrameDue = 0
 		return true
 	end
@@ -524,6 +525,7 @@ local function startVideoDiskCache(path)
 	videoPlayback.diskFrames = {}
 	videoPlayback.diskFrameIndex = 1
 	videoPlayback.cacheBuilding = true
+	videoPlayback.cacheReady = false
 	videoPlayback.cacheBytes = 0
 	videoPlayback.cacheSourceSize = getFileSize(path) or 0
 	return false
@@ -535,6 +537,7 @@ local function finishVideoDiskCache()
 		videoPlayback.diskFrames, videoPlayback.width, videoPlayback.height)
 	if not ok then return false end
 	videoPlayback.cacheBuilding = false
+	videoPlayback.cacheReady = true
 	videoPlayback.diskFrameIndex = 1
 	videoPlayback.nextFrameDue = 0
 	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached BMP frames.", 5) end
@@ -568,7 +571,7 @@ function advanceVideoPlayback()
 	local now = ScoreboardNowSeconds()
 
 	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
-	if not videoPlayback.cacheBuilding and videoPlayback.diskFrames then
+	if videoPlayback.cacheReady and videoPlayback.diskFrames then
 		showCachedVideoFrame(now)
 		return
 	end
@@ -592,6 +595,7 @@ function advanceVideoPlayback()
 		elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
 			videoPlayback.decodeErrorNotified = true
 			videoPlayback.cacheBuilding = false
+			videoPlayback.cacheReady = false
 			if notf then notf.addNotification("MP4 cache stopped: the 512 MB disk-cache limit was reached. Shorten the video.", 8) end
 		else
 			local index = #videoPlayback.diskFrames + 1
@@ -601,12 +605,14 @@ function advanceVideoPlayback()
 			else
 				videoPlayback.decodeErrorNotified = true
 				videoPlayback.cacheBuilding = false
+				videoPlayback.cacheReady = false
 				if notf then notf.addNotification("Could not write an MP4 frame to the disk cache.", 7) end
 			end
 		end
 	elseif result < 0 then
 		videoPlayback.decodeErrorNotified = true
 		videoPlayback.cacheBuilding = false
+		videoPlayback.cacheReady = false
 		if notf then notf.addNotification("The MP4 decoder failed while building its frame cache.", 7) end
 	end
 
@@ -659,6 +665,7 @@ function loadVideoBackground(path)
 	if isNullVideoHandle(handle) then
 		customImgLoadError = true
 		videoPlayback.cacheBuilding = false
+		videoPlayback.cacheReady = false
 		if notf then notf.addNotification("Could not start the MP4 cache decoder.", 6) end
 		return false
 	end
