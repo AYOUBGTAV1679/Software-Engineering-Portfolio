@@ -592,9 +592,13 @@ function advanceVideoPlayback()
 				if wrote and writeResult then
 					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
 					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
-					local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-					if not videoSaveProgress(videoPlayback.path,journal) then
-						videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+					-- Batch journal rewrites to avoid O(frame_count^2) disk traffic.
+					-- At most nine newest BMPs need rebuilding after a hard crash.
+					if n%10==0 then
+						local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+						if not videoSaveProgress(videoPlayback.path,journal) then
+							videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+						end
 					end
 				else
 					pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
@@ -705,6 +709,12 @@ function loadVideoBackground(path)
 	for _,fr in ipairs(videoPlayback.cacheFrames) do
 		local sf=io.open(fr.path,"rb")
 		if sf then videoPlayback.cacheBytes=videoPlayback.cacheBytes+(sf:seek("end") or 0); sf:close() end
+	end
+	if partial and (partial.w~=width or partial.h~=height) then
+		-- A changed encode cannot safely reuse old frame data, even if its file size matches.
+		partial=nil
+		videoPlayback.cacheFrames={}
+		videoPlayback.cacheBytes=0
 	end
 	videoPlayback.cacheResumeSkip = #videoPlayback.cacheFrames
 	videoPlayback.decodedFrameCount = 0
@@ -1818,8 +1828,12 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
-		-- Keep completed video frame caches on disk, matching the GIF cache lifecycle.
-		-- The cache is reused on the next load and invalidated when the source file size changes.
+		-- Flush the latest partial-cache checkpoint on a normal script unload.
+		if videoPlayback.cacheFrames and not videoPlayback.cacheFailed and #videoPlayback.cacheFrames>0 and videoPlayback.cacheDir then
+			local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+			pcall(videoSaveProgress,videoPlayback.path,journal)
+		end
+		-- Keep completed and resumable video caches on disk.
 		if not doesDirectoryExist("moonloader\\config") then
 			createDirectory("moonloader\\config")
 		end
