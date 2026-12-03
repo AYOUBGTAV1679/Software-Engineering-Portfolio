@@ -478,9 +478,13 @@ local function removeVideoCacheTree(dir)
 end
 
 local function cleanupTemporaryVideoCache()
-	if doesDirectoryExist(videoDiskCacheRoot) then
-		removeVideoCacheTree(videoDiskCacheRoot)
-	end
+	-- Keep deletion strictly inside the dedicated temporary MP4 cache root.
+	local ok, exists = pcall(doesDirectoryExist, videoDiskCacheRoot)
+	if not ok or not exists then return false end
+	local cleanOk = pcall(removeVideoCacheTree, videoDiskCacheRoot)
+	-- The root itself may remain if the runtime cannot remove non-empty folders;
+	-- all frame/manifest files are still removed recursively where supported.
+	return cleanOk
 end
 
 local function videoCacheKey(path)
@@ -1141,9 +1145,11 @@ end
 apply_custom_style()
 end
 function main()
-	cleanupTemporaryVideoCache()
 	if not isSampfuncsLoaded() or not isSampLoaded() then return end
 	while not isSampAvailable() do wait(0) end
+	-- Run cleanup only after MoonLoader/SA-MP is fully available.
+	-- This also reclaims leftovers from a previous forced game close.
+	pcall(cleanupTemporaryVideoCache)
 
 	local h, n = findFirstFile('moonloader\\resource\\SW-Scoreboard-Pro\\*')
 	local i = 1
