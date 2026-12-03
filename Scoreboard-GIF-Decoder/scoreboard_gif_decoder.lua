@@ -320,7 +320,7 @@ local videoPlayback = {
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 }
-local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
+local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
 
 local function isNullVideoHandle(handle)
@@ -467,7 +467,7 @@ function loadVideoBackground(path)
 	end
 
 	if not videoTextureApiOk then
-		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromFile.", 6) end
+		if notf then notf.addNotification("Your ImGui build lacks a texture-from-memory and texture-from-file loader.", 6) end
 		return false
 	end
 	local handle = videoLib.video_open(path)
