@@ -177,6 +177,17 @@ API void *video_open(const char *path) {
     return v;
 }
 
+/* Read the source duration without starting the asynchronous frame decoder.
+ * This lets Lua reject old manifests whose source-size fingerprint matches
+ * but whose cached frames cover only the beginning of the MP4. */
+API double video_get_duration(const char *path) {
+    VideoHandle *v = (VideoHandle *)video_open(path);
+    if (!v) return 0.0;
+    double duration = v->duration_seconds;
+    video_release(v);
+    return duration;
+}
+
 API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
     VideoHandle *v = (VideoHandle *)handle;
     if (!v || !out_bgra) return -1;
