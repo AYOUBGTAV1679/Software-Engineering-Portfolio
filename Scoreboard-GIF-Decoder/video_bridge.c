@@ -50,6 +50,8 @@ typedef struct {
     AVFrame *rgba_frame;
     AVPacket *packet;
     int video_stream_index;
+    double duration_seconds;
+    int last_error;
     int width;              /* output dimensions sent to Lua/ImGui */
     int height;
     int source_width;       /* coded dimensions from the input stream */
@@ -99,6 +101,13 @@ API void *video_open(const char *path) {
     if (v->video_stream_index < 0) {
         video_release(v);
         return NULL;
+    }
+
+    AVStream *video_stream = v->fmt_ctx->streams[v->video_stream_index];
+    if (video_stream->duration != AV_NOPTS_VALUE && video_stream->duration > 0) {
+        v->duration_seconds = (double)video_stream->duration * av_q2d(video_stream->time_base);
+    } else if (v->fmt_ctx->duration != AV_NOPTS_VALUE && v->fmt_ctx->duration > 0) {
+        v->duration_seconds = (double)v->fmt_ctx->duration / (double)AV_TIME_BASE;
     }
 
     AVCodecParameters *codecpar =
@@ -197,6 +206,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
             );
             if (!v->sws_ctx) {
                 av_frame_unref(v->frame);
+                v->last_error = AVERROR(ENOMEM);
                 return -1;
             }
 
@@ -211,6 +221,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
             );
             if (rows != v->height) {
                 av_frame_unref(v->frame);
+                v->last_error = AVERROR_EXTERNAL;
                 return -1;
             }
 
@@ -236,7 +247,10 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
         }
 
         if (receive_ret == AVERROR_EOF) return 0;
-        if (receive_ret != AVERROR(EAGAIN)) return -1;
+        if (receive_ret != AVERROR(EAGAIN)) {
+            v->last_error = receive_ret;
+            return -1;
+        }
 
         if (v->input_eof) {
             if (v->flush_sent) return 0;
@@ -259,13 +273,17 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
 
             int send_ret = avcodec_send_packet(v->codec_ctx, v->packet);
             av_packet_unref(v->packet);
-            if (send_ret < 0) return -1;
+            if (send_ret < 0) {
+                v->last_error = send_ret;
+                return -1;
+            }
             break;
         }
 
         if (read_ret == AVERROR_EOF) {
             v->input_eof = 1;
         } else if (read_ret < 0) {
+            v->last_error = read_ret;
             return -1;
         }
     }
@@ -297,6 +315,8 @@ typedef struct {
     int width;
     int height;
     int frame_bytes;
+    double duration_seconds;
+    int decoder_error;
     int queue_capacity;
     VideoAsyncSlot slots[VIDEO_ASYNC_MAX_QUEUE_CAPACITY];
     int head;
@@ -318,6 +338,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
 
     a->width = decoder->width;
     a->height = decoder->height;
+    a->duration_seconds = decoder->duration_seconds;
     a->frame_bytes = decoder->rgba_buffer_size;
     a->queue_capacity = VIDEO_ASYNC_QUEUE_MEMORY_BUDGET / a->frame_bytes;
     if (a->queue_capacity < 2) a->queue_capacity = 2;
@@ -375,6 +396,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
         } else if (result == 0) {
             break;
         } else {
+            a->decoder_error = decoder->last_error;
             InterlockedExchange(&a->failed, 1);
             break;
         }
@@ -418,6 +440,11 @@ API int video_async_height(void *handle) {
     return a && video_async_status(a) == 1 ? a->height : 0;
 }
 
+API double video_async_duration(void *handle) {
+    VideoAsync *a = (VideoAsync *)handle;
+    return a && video_async_status(a) == 1 ? a->duration_seconds : 0.0;
+}
+
 /* 1=frame copied, 0=no frame currently ready, -1=decoder error, -2=buffer too small. */
 API int video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts) {
     VideoAsync *a = (VideoAsync *)handle;
@@ -450,8 +477,10 @@ API int video_async_finished(void *handle) {
     if (!a || !InterlockedCompareExchange(&a->eof, 0, 0)) return 0;
     EnterCriticalSection(&a->lock);
     int finished = a->count == 0;
+    int failed = InterlockedCompareExchange(&a->failed, 0, 0) != 0;
     LeaveCriticalSection(&a->lock);
-    return finished;
+    if (!finished) return 0;
+    return failed ? -1 : 1;
 }
 
 API void video_async_close(void *handle) {
@@ -471,6 +500,7 @@ API void *video_async_open(const char *path) { (void)path; return NULL; }
 API int video_async_status(void *handle) { (void)handle; return -1; }
 API int video_async_width(void *handle) { (void)handle; return 0; }
 API int video_async_height(void *handle) { (void)handle; return 0; }
+API double video_async_duration(void *handle) { (void)handle; return 0.0; }
 API int video_async_poll(void *handle, uint8_t *out, int cap, double *pts) {
     (void)handle; (void)out; (void)cap; (void)pts; return -1;
 }
