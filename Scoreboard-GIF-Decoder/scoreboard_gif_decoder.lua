@@ -693,9 +693,11 @@ function advanceVideoPlayback()
 				local currentPts = tonumber(pts[0])
 				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
 				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+					-- The PTS delta belongs to the preceding frame, not both frames.
 					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
 				end
 				videoPlayback.lastPts = validPts and currentPts or nil
+				local newFrameDelay = 1 / 30
 				local bmp = videoPlayback.bmpBuffer
 				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
 					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
@@ -707,7 +709,7 @@ function advanceVideoPlayback()
 					local index = #videoPlayback.diskFrames + 1
 					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
 						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
+						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = newFrameDelay})
 					else
 						videoPlayback.decodeErrorNotified = true
 						videoPlayback.cacheBuilding = false
