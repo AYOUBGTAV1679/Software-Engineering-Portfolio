@@ -687,15 +687,14 @@ end
 
 function loadVideoBackground(path)
 	local cacheDir=videoCacheDirectory(path)
+	-- A completed disk cache is retained for persistence/inspection, but it is
+	-- NOT used as the playback source. Re-uploading one BMP from disk per frame
+	-- caused the exact stutter regression reported on slower systems. Always
+	-- decode and present frames through the original live FFmpeg -> memory
+	-- texture path; only incomplete caches are resumed in the background.
 	local cached=videoLoadDiskManifest(path,cacheDir)
-	if cached then
-		videoPlayback.path=path; videoPlayback.width=cached.w; videoPlayback.height=cached.h
-		videoPlayback.diskEntry=cached; videoPlayback.diskIndex=0; videoPlayback.nextFrameDue=0
-		videoPlayback.cacheDir=cacheDir
-		videoPlayback.handle=nil
-		return videoShowDiskFrame(1)
-	end
-	local partial=videoLoadProgress(path,cacheDir)
+	local partial=nil
+	if not cached then partial=videoLoadProgress(path,cacheDir) end
 	videoPlayback.diskEntry=nil
 	if not videoLibOk then
 		if notf then
@@ -731,7 +730,7 @@ function loadVideoBackground(path)
 	videoPlayback.path = path
 	videoPlayback.diskEntry = nil
 	videoPlayback.cacheDir = cacheDir
-	videoPlayback.cacheFrames = partial and partial.frames or {}
+	videoPlayback.cacheFrames = (not cached and partial) and partial.frames or nil
 	videoPlayback.cacheBytes = 0
 	for _,fr in ipairs(videoPlayback.cacheFrames) do
 		local sf=io.open(fr.path,"rb")
@@ -743,9 +742,10 @@ function loadVideoBackground(path)
 		videoPlayback.cacheFrames={}
 		videoPlayback.cacheBytes=0
 	end
-	videoPlayback.cacheResumeSkip = #videoPlayback.cacheFrames
+	videoPlayback.cacheResumeSkip = videoPlayback.cacheFrames and #videoPlayback.cacheFrames or 0
 	videoPlayback.decodedFrameCount = 0
-	videoPlayback.cacheFailed = false
+	-- A completed cache must never switch the renderer to disk-frame playback.
+	videoPlayback.cacheFailed = cached ~= nil
 	videoPlayback.handle = handle
 	videoPlayback.width = width
 	videoPlayback.height = height
