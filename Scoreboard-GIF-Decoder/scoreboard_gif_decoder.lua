@@ -687,30 +687,30 @@ function advanceVideoPlayback()
 			videoPlayback.width * videoPlayback.height * 4, pts))
 		if result == 1 then
 			local currentPts = tonumber(pts[0])
-				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
-					-- The PTS delta belongs to the preceding frame, not both frames.
-					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
-				end
-				videoPlayback.lastPts = validPts and currentPts or nil
-				local newFrameDelay = 1 / 30
-				local bmp = videoPlayback.bmpBuffer
-				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-				if bmpSize <= 0 then
-					videoPlayback.decodeErrorNotified = true
+			local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+			if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+				-- The PTS delta belongs to the preceding frame, not both frames.
+				videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
+			end
+			videoPlayback.lastPts = validPts and currentPts or nil
+			local newFrameDelay = 1 / 30
+			local bmp = videoPlayback.bmpBuffer
+			local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+			if bmpSize <= 0 then
+				videoPlayback.decodeErrorNotified = true
+			else
+				-- Keep every source-resolution frame in the persistent disk cache.
+				local index = #videoPlayback.diskFrames + 1
+				if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
+					videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
+					table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = newFrameDelay})
 				else
-					-- Keep every source-resolution frame in the persistent disk cache.
-					local index = #videoPlayback.diskFrames + 1
-					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
-						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = newFrameDelay})
-					else
-						videoPlayback.decodeErrorNotified = true
-						videoPlayback.cacheBuilding = false
-						videoPlayback.cacheReady = false
-						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
-					end
+					videoPlayback.decodeErrorNotified = true
+					videoPlayback.cacheBuilding = false
+					videoPlayback.cacheReady = false
+					if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
+				end
 			end
 		elseif result == 0 then
 			break
