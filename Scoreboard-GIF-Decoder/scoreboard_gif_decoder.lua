@@ -296,6 +296,7 @@ end
 -- image, GIF) is completely unaffected.
 --------------------------------------------------------------
 local VideoTiming = require 'video_timing'
+local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
 if ffiOk then
 	ffi.cdef[[
@@ -316,11 +317,11 @@ end
 local videoPlayback = {
 	path = nil, handle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
-	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
+	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
-local videoFramePath = themsDir .. "\\video-frame-current.bmp"
+local videoFramePrefix = themsDir .. "\\video-frame-cache-"
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -331,126 +332,108 @@ local function validVideoDimensions(width, height)
 		and width * height <= 4000000
 end
 
--- Decodes the next available frame and updates the background texture.
--- Presentation-timestamp deltas drive frame pacing when available; 30fps is
--- used only when timestamps are absent, repeated, or implausibly far apart.
-function advanceVideoPlayback()
-	if not videoLibOk or isNullVideoHandle(videoPlayback.handle) then return end
-	if videoPlayback.path ~= allset.set.customImgPath then return end
-	local now = ScoreboardNowSeconds()
-	if now < videoPlayback.nextFrameDue then return end
-
-	local bufSize = videoPlayback.width * videoPlayback.height * 4
-	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
-	local buf = videoPlayback.rgbaBuffer
-	local pts = videoPlayback.ptsBuffer
-	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
-
-	if result == 0 then
-		-- End of stream: close before reopening and validate the new handle.
-		local finishedHandle = videoPlayback.handle
-		videoPlayback.handle = nil
-		videoLib.video_close(finishedHandle)
-		local reopened = videoLib.video_open(videoPlayback.path)
-		if isNullVideoHandle(reopened) then
-			customImgLoadError = true
-			videoPlayback.nextFrameDue = now + 1
-			if notf then
-				notf.addNotification("Could not restart the video from its beginning.", 6)
-			end
-			return
-		end
-
-		local width = tonumber(videoLib.video_get_width(reopened))
-		local height = tonumber(videoLib.video_get_height(reopened))
-		if not validVideoDimensions(width, height) then
-			videoLib.video_close(reopened)
-			customImgLoadError = true
-			videoPlayback.nextFrameDue = now + 1
-			if notf then
-				notf.addNotification("Video dimensions became invalid when looping.", 6)
-			end
-			return
-		end
-
-		videoPlayback.handle = reopened
-		videoPlayback.width = width
-		videoPlayback.height = height
-		videoPlayback.lastPts = nil
-		videoPlayback.nextFrameDue = now + (1 / 30)
-		return
-	elseif result ~= 1 then
-		-- A negative result is a decoder failure, not end-of-stream.
-		-- Report it once instead of silently leaving the background blank.
-		videoPlayback.nextFrameDue = now + 0.5
-		if result < 0 and not videoPlayback.decodeErrorNotified then
-			videoPlayback.decodeErrorNotified = true
-			if notf then
-				notf.addNotification("FFmpeg failed while decoding the next MP4 frame.", 7)
-			end
-		end
-		return
+local function releaseVideoTexture(texture)
+	if texture and type(imgui.ReleaseTexture) == "function" then
+		pcall(imgui.ReleaseTexture, texture)
 	end
+end
 
-	local currentPts = tonumber(pts[0])
-	local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-	videoPlayback.lastPts = hasValidPts and currentPts or nil
-
-	-- Use the same file-based texture API already used by the working
-	-- static-image and GIF paths. CreateTextureFromMemory is not consistently
-	-- exposed by MoonLoader's Dear ImGui builds and its FFI-pointer signature
-	-- differs between wrappers.
-	if not videoTextureApiOk then
+local function reopenVideoForLoop(now)
+	if not videoPlayback.loopPending or not videoPlayback.cache:isEmpty() then return false end
+	local reopened = videoLib.video_open(videoPlayback.path)
+	if isNullVideoHandle(reopened) then
+		customImgLoadError = true
 		videoPlayback.nextFrameDue = now + 1
-		if not videoPlayback.texture and notf then
-			notf.addNotification("This ImGui build has no CreateTextureFromFile API.", 6)
+		if not videoPlayback.decodeErrorNotified and notf then
+			videoPlayback.decodeErrorNotified = true
+			notf.addNotification("Could not restart the video from its beginning.", 6)
 		end
-		return
+		return false
 	end
-	local bmp = videoPlayback.bmpBuffer
-	local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-		videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-	if bmpSize <= 0 then
-		videoPlayback.nextFrameDue = now + 0.25
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("Could not convert the decoded video frame to BMP.", 6)
+	local width = tonumber(videoLib.video_get_width(reopened))
+	local height = tonumber(videoLib.video_get_height(reopened))
+	if not validVideoDimensions(width, height) then
+		videoLib.video_close(reopened)
+		customImgLoadError = true
+		videoPlayback.nextFrameDue = now + 1
+		return false
+	end
+	videoPlayback.handle = reopened
+	videoPlayback.width, videoPlayback.height = width, height
+	videoPlayback.lastPts = nil
+	videoPlayback.loopPending = false
+	return true
+end
+
+-- Decode at most one frame per game tick into a bounded look-ahead queue.
+-- Texture creation stays on the main MoonLoader thread; no ImGui calls are
+-- made from a worker thread. The queue stores GPU textures, not large BMPs.
+function advanceVideoPlayback()
+	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
+	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
+	local now = ScoreboardNowSeconds()
+
+	-- Keep a small look-ahead buffer full while the current frame is displayed.
+	if not videoPlayback.loopPending and not isNullVideoHandle(videoPlayback.handle)
+		and not videoPlayback.cache:isFull() then
+		local buf = videoPlayback.rgbaBuffer
+		local pts = videoPlayback.ptsBuffer
+		local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
+		if result == 1 then
+			local currentPts = tonumber(pts[0])
+			local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+			videoPlayback.lastPts = hasValidPts and currentPts or nil
+			local bmp = videoPlayback.bmpBuffer
+			local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+			if bmpSize > 0 then
+				videoPlayback.frameSerial = videoPlayback.frameSerial + 1
+				local framePath = videoFramePrefix .. tostring(videoPlayback.frameSerial) .. ".bmp"
+				local frameFile = io.open(framePath, "wb")
+				if frameFile then
+					frameFile:write(ffi.string(bmp, bmpSize))
+					frameFile:close()
+					local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
+					os.remove(framePath)
+					if ok and texture then
+						local queued = videoPlayback.cache:push({texture = texture, pts = currentPts, delay = frameDelay})
+						if not queued then releaseVideoTexture(texture) end
+					elseif not videoPlayback.errorNotified then
+						videoPlayback.errorNotified = true
+						if notf then notf.addNotification("ImGui could not create a cached video frame texture.", 6) end
+					end
+				end
+			elseif not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("Could not convert a decoded video frame to BMP.", 6) end
+			end
+		elseif result == 0 then
+			local finishedHandle = videoPlayback.handle
+			videoPlayback.handle = nil
+			videoLib.video_close(finishedHandle)
+			videoPlayback.loopPending = true
+		elseif result < 0 and not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then notf.addNotification("FFmpeg failed while decoding the next MP4 frame.", 7) end
 		end
-		return
 	end
 
-	-- Reuse one temporary BMP slot instead of creating a new disk file per frame.
-	local framePath = videoFramePath
-	local frameFile = io.open(framePath, "wb")
-	if not frameFile then
-		videoPlayback.nextFrameDue = now + 0.5
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("Could not write the temporary video frame.", 6)
-		end
-		return
-	end
-	frameFile:write(ffi.string(bmp, bmpSize))
-	frameFile:close()
-
-	local ok, tex = pcall(imgui.CreateTextureFromFile, framePath)
-	if ok and tex then
-		local oldTexture = videoPlayback.texture
-		videoPlayback.texture = tex
-		customBackground = tex
-		if oldTexture and type(imgui.ReleaseTexture) == "function" then
-			pcall(imgui.ReleaseTexture, oldTexture)
-		end
-	else
-		os.remove(framePath)
-		videoPlayback.nextFrameDue = now + 0.25
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("ImGui could not create a texture from the decoded video frame.", 6)
+	-- Present only after the queued frame's PTS-derived display interval.
+	if now >= videoPlayback.nextFrameDue and not videoPlayback.cache:isEmpty() then
+		local frame = videoPlayback.cache:pop()
+		if frame and frame.texture then
+			local oldTexture = videoPlayback.texture
+			videoPlayback.texture = frame.texture
+			customBackground = frame.texture
+			videoPlayback.nextFrameDue = now + (tonumber(frame.delay) or (1 / 30))
+			if oldTexture and oldTexture ~= frame.texture then releaseVideoTexture(oldTexture) end
 		end
 	end
 
-	videoPlayback.nextFrameDue = now + frameDelay
+	-- Restart only after all already-decoded frames have been presented.
+	if videoPlayback.loopPending and videoPlayback.cache:isEmpty() then
+		reopenVideoForLoop(now)
+	end
 end
 
 function loadVideoBackground(path)
@@ -485,6 +468,7 @@ function loadVideoBackground(path)
 		return false
 	end
 
+	videoPlayback.cache:clear(releaseVideoTexture)
 	videoPlayback.path = path
 	videoPlayback.handle = handle
 	videoPlayback.width = width
@@ -498,6 +482,8 @@ function loadVideoBackground(path)
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
 	videoPlayback.errorNotified = false
+	videoPlayback.loopPending = false
+	videoPlayback.frameSerial = 0
 	return true
 end
 
@@ -682,6 +668,7 @@ function loadCustomBackground()
 		pcall(videoLib.video_close, videoPlayback.handle)
 		videoPlayback.handle = nil
 	end
+	videoPlayback.cache:clear(releaseVideoTexture)
 	if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
 		pcall(imgui.ReleaseTexture, videoPlayback.texture)
 	end
@@ -694,6 +681,7 @@ function loadCustomBackground()
 	videoPlayback.bmpCapacity = 0
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
+	videoPlayback.loopPending = false
 	customBackground = nil
 	customImgLoadError = false
 	gifPlayback.path = nil
