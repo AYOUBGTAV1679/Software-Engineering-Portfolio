@@ -586,6 +586,7 @@ function loadVideoBackground(path)
 	if cached then
 		videoPlayback.path=path; videoPlayback.width=cached.w; videoPlayback.height=cached.h
 		videoPlayback.diskEntry=cached; videoPlayback.diskIndex=0; videoPlayback.nextFrameDue=0
+		videoPlayback.cacheDir=cacheDir
 		videoPlayback.handle=nil
 		return videoShowDiskFrame(1)
 	end
