@@ -450,7 +450,7 @@ function advanceVideoPlayback()
 		end
 	end
 
-	videoPlayback.nextFrameDue = now + frameDelay
+	videoPlayback.nextFrameDue = VideoTiming.next_due(videoPlayback.nextFrameDue, now, frameDelay)
 end
 
 function loadVideoBackground(path)
