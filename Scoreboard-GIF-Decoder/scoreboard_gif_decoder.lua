@@ -743,30 +743,33 @@ function advanceVideoPlayback()
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
 			videoPlayback.eofReached = not failed
-			if videoPlayback.cacheBuilding then
-				local durationTolerance = math.max(0.75, expectedDuration * 0.02)
-				local durationComplete = expectedDuration <= 0
-					or cachedDuration + durationTolerance >= expectedDuration
-				if not failed and durationComplete and finishVideoDiskCache() then
-					videoPlayback.prebufferReady = true
-					showCachedVideoFrame(now)
-				else
-					videoPlayback.cacheBuilding = false
-					videoPlayback.cacheReady = false
-					os.remove(videoManifestPath(videoPlayback.diskCacheDir))
-					for _, frame in ipairs(videoPlayback.diskFrames or {}) do
-						if frame.texture then releaseVideoTexture(frame.texture) end
-						os.remove(frame.path)
-					end
-					videoPlayback.diskFrames = {}
-					videoPlayback.diskFrameIndex = 1
-					videoPlayback.prebufferReady = false
-					customBackground = nil
-					if not videoPlayback.errorNotified then
-						videoPlayback.errorNotified = true
-						local reason = failed and "FFmpeg decoder error" or "decoded duration shorter than the MP4 duration"
-						if notf then notf.addNotification("MP4 cache rejected: " .. reason .. ". Partial frames were discarded.", 8) end
-					end
+			local durationTolerance = math.max(0.75, expectedDuration * 0.02)
+			local durationComplete = expectedDuration <= 0
+				or cachedDuration + durationTolerance >= expectedDuration
+			if videoPlayback.cacheBuilding and not failed and durationComplete
+				and finishVideoDiskCache() then
+				videoPlayback.prebufferReady = true
+				showCachedVideoFrame(now)
+			else
+				-- This also cleans up after a frame-write failure, not only
+				-- after FFmpeg reports a decode error. No partial manifest survives.
+				videoPlayback.cacheBuilding = false
+				videoPlayback.cacheReady = false
+				os.remove(videoManifestPath(videoPlayback.diskCacheDir))
+				for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+					if frame.texture then releaseVideoTexture(frame.texture) end
+					os.remove(frame.path)
+				end
+				videoPlayback.diskFrames = {}
+				videoPlayback.diskFrameIndex = 1
+				videoPlayback.prebufferReady = false
+				customBackground = nil
+				if not videoPlayback.errorNotified then
+					videoPlayback.errorNotified = true
+					local reason = failed and "FFmpeg decoder error"
+						or (not durationComplete and "decoded duration shorter than the MP4 duration")
+						or "MP4 frame cache could not be written or finalized"
+					if notf then notf.addNotification("MP4 cache rejected: " .. reason .. ". Partial frames were discarded.", 8) end
 				end
 			end
 		end
