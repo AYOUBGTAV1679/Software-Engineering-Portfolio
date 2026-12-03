@@ -140,7 +140,7 @@ API void *video_open(const char *path) {
     }
 
     v->rgba_buffer_size = av_image_get_buffer_size(
-        AV_PIX_FMT_RGBA, v->width, v->height, 1
+        AV_PIX_FMT_BGRA, v->width, v->height, 1
     );
     if (v->rgba_buffer_size <= 0) {
         video_release(v);
@@ -157,7 +157,7 @@ API void *video_open(const char *path) {
             v->rgba_frame->data,
             v->rgba_frame->linesize,
             v->rgba_buffer,
-            AV_PIX_FMT_RGBA,
+            AV_PIX_FMT_BGRA,
             v->width,
             v->height,
             1) < 0) {
@@ -168,7 +168,7 @@ API void *video_open(const char *path) {
     return v;
 }
 
-API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
+API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
     VideoHandle *v = (VideoHandle *)handle;
     if (!v || !out_rgba) return -1;
 
@@ -189,7 +189,7 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
                 (enum AVPixelFormat)v->frame->format,
                 v->width,
                 v->height,
-                AV_PIX_FMT_RGBA,
+                AV_PIX_FMT_BGRA,
                 SWS_FAST_BILINEAR,
                 NULL,
                 NULL,
@@ -467,7 +467,7 @@ API void video_async_close(void *handle) { (void)handle; }
 #endif
 
 
-/* Convert one decoded RGBA frame to a top-down 32-bit BMP in caller memory.
+/* Convert one decoded BGRA frame to a top-down 32-bit BMP in caller memory.
  * Returns the number of bytes written, or 0 when the output buffer is too small.
  * BMP is used because MoonLoader's ImGui wrapper exposes CreateTextureFromMemory,
  * not a raw-RGBA texture constructor.
@@ -505,14 +505,10 @@ API int video_rgba_to_bmp(const uint8_t *rgba, int width, int height,
     write_u16_le(out_bmp + 28, 32);
     write_u32_le(out_bmp + 34, (uint32_t)pixel_bytes);
 
-    uint8_t *dst = out_bmp + 54;
-    int64_t pixels = (int64_t)width * height;
-    for (int64_t i = 0; i < pixels; ++i) {
-        dst[i * 4 + 0] = rgba[i * 4 + 2];
-        dst[i * 4 + 1] = rgba[i * 4 + 1];
-        dst[i * 4 + 2] = rgba[i * 4 + 0];
-        dst[i * 4 + 3] = rgba[i * 4 + 3];
-    }
+    /* FFmpeg already produced BGRA, the byte order required by a 32-bit BMP.
+       Keep this copy on the game thread linear and cheap; channel conversion
+       happens in swscale on the decode worker. */
+    memcpy(out_bmp + 54, rgba, (size_t)pixel_bytes);
     return (int)total_bytes;
 }
 
