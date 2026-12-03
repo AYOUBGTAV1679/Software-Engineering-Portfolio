@@ -324,6 +324,7 @@ local videoPlayback = {
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
 	cacheLimitReached = false,
+	prebufferReady = false, prebufferSeconds = 8,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -562,6 +563,7 @@ local function startVideoDiskCache(path)
 		videoPlayback.diskFrameIndex = 1
 		videoPlayback.cacheBuilding = false
 		videoPlayback.cacheReady = true
+		videoPlayback.prebufferReady = true
 		videoPlayback.nextFrameDue = 0
 		return true
 	end
@@ -631,13 +633,48 @@ local function showCachedVideoFrame(now)
 	end
 end
 
+
+-- Keep the first frame visible while a time-based, disk-backed prebuffer is
+-- assembled. The full clip is still written to persistent storage; only the
+-- small native decode queue stays in RAM.
+local function showVideoPrebufferFrame()
+	local frame = videoPlayback.diskFrames and videoPlayback.diskFrames[1]
+	if not frame then return end
+	if not frame.texture then
+		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not texture then return end
+		frame.texture = texture
+	end
+	videoPlayback.texture = frame.texture
+	customBackground = frame.texture
+end
+
+local function videoDiskBufferSeconds()
+	local total = 0
+	for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+		total = total + (tonumber(frame.delay) or (1 / 30))
+		if total >= videoPlayback.prebufferSeconds then return total end
+	end
+	return total
+end
+
 function advanceVideoPlayback()
 	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
 
-	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
+	-- Wait for about eight seconds of decoded media before starting first play.
+	-- The prebuffer is disk-backed (not a huge multi-second RAM allocation).
+	-- Short clips start as soon as EOF finalizes their complete cache.
 	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
-		showCachedVideoFrame(now)
+		if not videoPlayback.prebufferReady then
+			if videoPlayback.cacheReady or videoDiskBufferSeconds() >= videoPlayback.prebufferSeconds then
+				videoPlayback.prebufferReady = true
+				videoPlayback.nextFrameDue = 0
+			else
+				showVideoPrebufferFrame()
+			end
+		end
+		if videoPlayback.prebufferReady then showCachedVideoFrame(now) end
 	end
 	-- Once the disk cache is complete, playback is entirely cache-backed.
 	if videoPlayback.cacheReady then return end
@@ -647,7 +684,7 @@ function advanceVideoPlayback()
 	-- Once the disk limit is reached, discard decoded frames in batches. The
 	-- previous one-frame-per-render drain kept converting every discarded
 	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
-	local maxPolls = videoPlayback.cacheLimitReached and 24 or 1
+	local maxPolls = 8
 	for pollIndex = 1, maxPolls do
 		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
 			videoPlayback.width * videoPlayback.height * 4, pts))
@@ -698,6 +735,7 @@ function advanceVideoPlayback()
 		videoPlayback.eofReached = true
 		if videoPlayback.cacheBuilding then
 			if finishVideoDiskCache() then
+				videoPlayback.prebufferReady = true
 				showCachedVideoFrame(now)
 			elseif not videoPlayback.errorNotified then
 				videoPlayback.errorNotified = true
@@ -731,6 +769,7 @@ function loadVideoBackground(path)
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
 	videoPlayback.cacheLimitReached = false
+	videoPlayback.prebufferReady = false
 	videoPlayback.limitNotified = false
 	videoPlayback.eofReached = false
 	videoPlayback.eofNotified = false
