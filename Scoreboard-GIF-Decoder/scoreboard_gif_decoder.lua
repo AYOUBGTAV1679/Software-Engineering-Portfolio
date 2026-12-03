@@ -455,28 +455,8 @@ end
 local videoDiskCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
 -- Video frames are temporary session data; no artificial disk-cache size cap.
 
--- Remove temporary MP4 cache files. Called on normal termination and at
--- next launch, so stale files from a forced game close are also reclaimed.
-local function removeVideoCacheTree(dir)
-	local ok, handle, name = pcall(findFirstFile, dir .. "*")
-	if not ok or not handle then return end
-	while name do
-		if name ~= "." and name ~= ".." then
-			local path = dir .. name
-			if doesDirectoryExist(path) then
-				removeVideoCacheTree(path .. "\\")
-				pcall(removeDirectory, path)
-			else
-				pcall(os.remove, path)
-			end
-		end
-		local nextOk, nextName = pcall(findNextFile, handle)
-		if not nextOk then break end
-		name = nextName
-	end
-	pcall(findClose, handle)
-end
-
+-- MP4 frame directories are persistent/reusable. Only legacy scratch BMPs
+-- are eligible for cleanup; never recursively remove the active cache tree.
 local function cleanupTemporaryVideoCache()
 	-- MP4 frame directories are reusable caches, not disposable temp files.
 	-- Never recursively delete them while the background loader/decoder may
