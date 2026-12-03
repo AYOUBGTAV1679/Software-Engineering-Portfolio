@@ -528,7 +528,9 @@ local function loadVideoDiskManifest(path, dir)
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
 			local framePath = dir .. "frame" .. i .. ".bmp"
-			if not delay or delay <= 0 or not doesFileExist(framePath) then return nil end
+			-- Reject manifests created by older builds that allowed multi-second
+			-- PTS gaps. Otherwise a stale cache bypasses the corrected timing code.
+			if not delay or delay <= 0 or delay > 0.25 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
@@ -641,7 +643,11 @@ local function showCachedVideoFrame(now)
 	customBackground = frame.texture
 	videoPlayback.nextFrameDue = now + frame.delay
 	videoPlayback.diskFrameIndex = videoPlayback.diskFrameIndex + 1
-	if videoPlayback.diskFrameIndex > #frames then videoPlayback.diskFrameIndex = 1 end
+	-- Do not wrap a partially-built cache: wait on its final decoded frame
+	-- until EOF finalizes the full manifest, then restart cleanly from frame 1.
+	if videoPlayback.diskFrameIndex > #frames and videoPlayback.cacheReady then
+		videoPlayback.diskFrameIndex = 1
+	end
 end
 
 function advanceVideoPlayback()
