@@ -448,8 +448,35 @@ local function videoShowDiskFrame(index)
  local entry=videoPlayback.diskEntry
  if not entry or #entry.frames==0 then return false end
  local frame=entry.frames[index]; if not frame then return false end
- local ok, tex=pcall(imgui.CreateTextureFromFile,frame.path)
- if not ok or not tex then return false end
+
+ -- Cached BMPs are storage, not a reason to switch to the slow file-texture
+ -- path for every frame. The original live player uploads BMP bytes through
+ -- the memory API; keep that same path when replaying cached frames.
+ local tex=nil
+ if videoTextureMemoryApiOk and ffiOk and ffi then
+  local file=io.open(frame.path,"rb")
+  if file then
+   local size=file:seek("end")
+   if size and size>=54 then
+    file:seek("set",0)
+    local bytes=file:read("*a")
+    if bytes and #bytes==size then
+     local buffer=ffi.new("uint8_t[?]",size)
+     ffi.copy(buffer,bytes,size)
+     local ok,result=pcall(videoTextureMemoryApi,buffer,size)
+     if ok then tex=result end
+    end
+   end
+   file:close()
+  end
+ end
+
+ -- Compatibility fallback for ImGui builds that only expose file loading.
+ if not tex and videoTextureFileApiOk then
+  local ok,result=pcall(imgui.CreateTextureFromFile,frame.path)
+  if ok then tex=result end
+ end
+ if not tex then return false end
  replaceVideoTexture(tex)
  videoPlayback.diskIndex=index
  videoPlayback.nextFrameDue=ScoreboardNowSeconds()+frame.delay
