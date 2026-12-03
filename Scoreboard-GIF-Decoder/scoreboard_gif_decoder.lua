@@ -699,11 +699,7 @@ function advanceVideoPlayback()
 		-- decoded frame in its queue has been consumed.
 		videoLib.video_async_close(videoPlayback.asyncHandle)
 		videoPlayback.asyncHandle = nil
-		if videoPlayback.cacheLimitReached and not videoPlayback.eofNotified then
-			videoPlayback.eofReached = true
-			videoPlayback.eofNotified = true
-			if notf then notf.addNotification("MP4 reached its real end. The 512 MB limit prevented caching the entire video; the cached beginning will loop.", 7) end
-		end
+		videoPlayback.eofReached = true
 		if videoPlayback.cacheBuilding then
 			if finishVideoDiskCache() then
 				showCachedVideoFrame(now)
