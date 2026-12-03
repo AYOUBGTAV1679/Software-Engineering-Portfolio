@@ -331,7 +331,6 @@ local videoTextureFileApiOk = type(imgui.CreateTextureFromFile) == "function"
 local videoTextureMemoryApiOk = videoTextureMemoryApi ~= nil
 local videoFramePath = themsDir .. "\\video-frame-current.bmp"
 
-local VIDEO_CACHE_LIMIT = 512 * 1024 * 1024
 local videoCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
 local function videoSourceSize(path)
  local f=io.open(path,"rb"); if not f then return nil end
@@ -511,23 +510,19 @@ function advanceVideoPlayback()
 	-- Persist every decoded full-resolution BMP frame for later playback.
 	if videoPlayback.cacheFrames and not videoPlayback.cacheFailed then
 		local frameBytes=tonumber(bmpSize)
-		if videoPlayback.cacheBytes+frameBytes>VIDEO_CACHE_LIMIT then
-			videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
-		else
-			local n=#videoPlayback.cacheFrames+1
-			local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
-			local out=io.open(fp,"wb")
-			if out then
-				local wrote,writeResult=pcall(function() local result=out:write(ffi.string(bmp,frameBytes)); out:close(); return result end)
-				if wrote and writeResult then
-					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
-					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
-				else
-					pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
-				end
+		local n=#videoPlayback.cacheFrames+1
+		local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
+		local out=io.open(fp,"wb")
+		if out then
+			local wrote,writeResult=pcall(function() local result=out:write(ffi.string(bmp,frameBytes)); out:close(); return result end)
+			if wrote and writeResult then
+				videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
+				videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
 			else
-				videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+				pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
 			end
+		else
+			videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
 		end
 	end
 
@@ -1724,8 +1719,27 @@ function drawScoreboardPlayer(id)
 	end
 end
 
+local function deleteVideoCacheDirectory(dir)
+	if not dir or dir == "" or dir:sub(1, #videoCacheRoot) ~= videoCacheRoot then return end
+	pcall(os.remove, dir .. "manifest.txt")
+	pcall(os.remove, dir .. "manifest.tmp")
+	local i = 1
+	while true do
+		local framePath = dir .. string.format("frame%06d.bmp", i)
+		local f = io.open(framePath, "rb")
+		if not f then break end
+		f:close()
+		pcall(os.remove, framePath)
+		i = i + 1
+	end
+end
+
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		-- Remove temporary video frames only when the game exits, not on script reload.
+		if quitGame and videoPlayback and videoPlayback.cacheDir then
+			deleteVideoCacheDirectory(videoPlayback.cacheDir)
+		end
 		if not doesDirectoryExist("moonloader\\config") then
 			createDirectory("moonloader\\config")
 		end
