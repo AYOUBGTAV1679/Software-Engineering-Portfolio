@@ -338,6 +338,35 @@ local function releaseVideoTexture(texture)
 	end
 end
 
+-- Prefer the ImGui memory loader when the installed wrapper exposes it.
+-- The bridge already produced a complete BMP in FFI memory, so this avoids
+-- a disk write + file read for every frame. Older wrappers keep the BMP-file
+-- fallback below.
+local function createVideoFrameTexture(bmp, bmpSize, frameSerial)
+	if type(imgui.CreateTextureFromMemory) == "function" then
+		local ok, texture = pcall(imgui.CreateTextureFromMemory, bmp, bmpSize)
+		if ok and texture then return texture end
+	end
+
+	local slot = ((frameSerial - 1) % videoPlayback.cache.capacity) + 1
+	local framePath = videoFramePrefix .. tostring(slot) .. ".bmp"
+	local frameFile = io.open(framePath, "wb")
+	if not frameFile then return nil, "could not create a temporary video frame file" end
+	local writeOk = pcall(function()
+		frameFile:write(ffi.string(bmp, bmpSize))
+		frameFile:flush()
+	end)
+	local closeOk = pcall(function() frameFile:close() end)
+	if not writeOk or not closeOk then
+		os.remove(framePath)
+		return nil, "could not write a temporary video frame"
+	end
+	local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
+	os.remove(framePath)
+	if ok and texture then return texture end
+	return nil, "ImGui could not create a video frame texture"
+end
+
 local function reopenVideoForLoop(now)
 	if not videoPlayback.loopPending or not videoPlayback.cache:isEmpty() then return false end
 	local reopened = videoLib.video_open(videoPlayback.path)
@@ -388,39 +417,13 @@ function advanceVideoPlayback()
 				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
 			if bmpSize > 0 then
 				videoPlayback.frameSerial = videoPlayback.frameSerial + 1
-				-- Recycle a small set of temporary BMP names instead of generating
-				-- an ever-growing sequence of unique files during long playback.
-				local slot = ((videoPlayback.frameSerial - 1) % videoPlayback.cache.capacity) + 1
-				local framePath = videoFramePrefix .. tostring(slot) .. ".bmp"
-				local frameFile = io.open(framePath, "wb")
-				if frameFile then
-					local writeOk = pcall(function()
-						frameFile:write(ffi.string(bmp, bmpSize))
-						frameFile:flush()
-					end)
-					local closeOk = pcall(function() frameFile:close() end)
-					if writeOk and closeOk then
-						local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
-						os.remove(framePath)
-						if ok and texture then
-							local queued = videoPlayback.cache:push({texture = texture, pts = currentPts, delay = frameDelay})
-							if not queued then releaseVideoTexture(texture) end
-						elseif not videoPlayback.errorNotified then
-							videoPlayback.errorNotified = true
-							if notf then notf.addNotification("ImGui could not create a cached video frame texture.", 6) end
-						end
-					else
-						os.remove(framePath)
-						if not videoPlayback.errorNotified then
-							videoPlayback.errorNotified = true
-							if notf then notf.addNotification("Could not write a temporary video frame.", 6) end
-						end
-					end
-				else
-					if not videoPlayback.errorNotified then
-						videoPlayback.errorNotified = true
-						if notf then notf.addNotification("Could not create a temporary video frame file.", 6) end
-					end
+				local texture, textureError = createVideoFrameTexture(bmp, bmpSize, videoPlayback.frameSerial)
+				if texture then
+					local queued = videoPlayback.cache:push({texture = texture, pts = currentPts, delay = frameDelay})
+					if not queued then releaseVideoTexture(texture) end
+				elseif not videoPlayback.errorNotified then
+					videoPlayback.errorNotified = true
+					if notf then notf.addNotification(textureError or "Could not create a video frame texture.", 6) end
 				end
 			elseif not videoPlayback.errorNotified then
 				videoPlayback.errorNotified = true
