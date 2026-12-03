@@ -319,6 +319,7 @@ local videoPlayback = {
 	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 	diskEntry = nil, diskIndex = 1, cacheDir = nil, cacheFrames = nil, cacheBytes = 0, cacheFailed = false, cacheResumeSkip = 0,
+	cacheQueue = nil, cacheQueueHead = 1, cacheQueueTail = 0, cacheWriterRunning = false, cacheFinalizeRequested = false, cacheRecording = false,
 }
 -- MoonLoader ImGui builds expose different names for the same in-memory
 -- image loader. Keep both variants; some builds only provide the FileInMemory
@@ -414,6 +415,66 @@ local function videoSaveDiskManifest(path, entry)
  pcall(os.remove,entry.cacheDir.."progress.txt")
  pcall(os.remove,entry.cacheDir.."progress.txt.bak")
  return true
+end
+
+-- Cache writes are drained by a dedicated MoonLoader coroutine instead of
+-- running inside the render/decode path. A small bounded queue prevents RAM
+-- growth if storage is slower than the decoder.
+local function videoStartCacheWriter()
+ if videoPlayback.cacheWriterRunning then return end
+ videoPlayback.cacheWriterRunning=true
+ lua_thread.create(function()
+  while videoPlayback.cacheWriterRunning do
+   local queue=videoPlayback.cacheQueue
+   local head=videoPlayback.cacheQueueHead or 1
+   local tail=videoPlayback.cacheQueueTail or 0
+   if queue and head<=tail then
+    local item=queue[head]
+    queue[head]=nil
+    videoPlayback.cacheQueueHead=head+1
+    if item and not videoPlayback.cacheFailed then
+     local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",item.index)
+     local out=io.open(fp,"wb")
+     local ok=false
+     if out then
+      local wrote=pcall(function()
+       assert(out:write(item.data))
+       out:flush()
+      end)
+      local closed=pcall(function() out:close() end)
+      ok=wrote and closed
+     end
+     if ok then
+      videoPlayback.cacheBytes=videoPlayback.cacheBytes+#item.data
+      videoPlayback.cacheFrames[item.index]={path=fp,delay=item.delay}
+      if item.index%10==0 then
+       local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+       if not videoSaveProgress(videoPlayback.path,journal) then
+        videoPlayback.cacheFailed=true
+       end
+      end
+     else
+      videoPlayback.cacheFailed=true
+     end
+    end
+   elseif videoPlayback.cacheFinalizeRequested then
+    if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
+     local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+     if not videoSaveDiskManifest(videoPlayback.path,entry) then
+      videoPlayback.cacheFailed=true
+     end
+    end
+    videoPlayback.cacheWriterRunning=false
+    videoPlayback.cacheRecording=false
+   else
+    wait(10)
+   end
+   if videoPlayback.cacheFailed then
+    videoPlayback.cacheWriterRunning=false
+    videoPlayback.cacheRecording=false
+   end
+  end
+ end)
 end
 -- Defer destruction: ImGui draw lists/ModLoader render hooks may still reference
 -- the previous D3D texture during the current RenderScene cycle.
@@ -520,19 +581,11 @@ function advanceVideoPlayback()
 	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
 
 	if result == 0 then
-		if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
-			local finished=videoPlayback.handle
-			local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-			if videoSaveDiskManifest(videoPlayback.path,entry) then
-				videoPlayback.handle=nil
-				if finished then videoLib.video_close(finished) end
-				videoPlayback.diskEntry=entry; videoPlayback.diskIndex=0
-				videoShowDiskFrame(1)
-				return
-			else
-				videoPlayback.cacheFailed=true
-				videoPlayback.cacheFrames=nil
-			end
+		-- The writer publishes a complete manifest only after every queued frame
+		-- has reached disk. Keep the live decoder looping while it drains.
+		if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
+			videoPlayback.cacheFinalizeRequested=true
+			videoPlayback.cacheRecording=false
 		end
 		-- End of stream: close before reopening and validate the new handle.
 		local finishedHandle = videoPlayback.handle
@@ -602,36 +655,21 @@ function advanceVideoPlayback()
 		return
 	end
 
-	-- Resume interrupted caching: decode from frame 1 to preserve exact order,
-	-- but never rewrite the already journaled prefix.
-	if videoPlayback.cacheFrames and not videoPlayback.cacheFailed then
-		local frameBytes=tonumber(bmpSize)
+	-- Copy the just-decoded BMP into a bounded queue. Disk writes happen in
+	-- the cache worker, not inline between decode and texture presentation.
+	if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
 		local n=(videoPlayback.decodedFrameCount or 0)+1
 		videoPlayback.decodedFrameCount=n
-		if n> (videoPlayback.cacheResumeSkip or 0) then
-			local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
-			local out=io.open(fp,"wb")
-			if out then
-				local wrote,writeResult=pcall(function()
-					local result=out:write(ffi.string(bmp,frameBytes))
-					out:flush(); out:close(); return result
-				end)
-				if wrote and writeResult then
-					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
-					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
-					-- Batch journal rewrites to avoid O(frame_count^2) disk traffic.
-					-- At most nine newest BMPs need rebuilding after a hard crash.
-					if n%10==0 then
-						local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-						if not videoSaveProgress(videoPlayback.path,journal) then
-							videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
-						end
-					end
-				else
-					pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
-				end
+		if n>(videoPlayback.cacheResumeSkip or 0) then
+			local pending=(videoPlayback.cacheQueueTail or 0)-(videoPlayback.cacheQueueHead or 1)+1
+			if pending>=6 then
+				-- Do not let a slow disk create unbounded memory pressure.
+				videoPlayback.cacheFailed=true
+				videoPlayback.cacheRecording=false
 			else
-				videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+				local bytes=tonumber(bmpSize)
+				videoPlayback.cacheQueueTail=(videoPlayback.cacheQueueTail or 0)+1
+				videoPlayback.cacheQueue[videoPlayback.cacheQueueTail]={index=n,delay=frameDelay,data=ffi.string(bmp,bytes)}
 			end
 		end
 	end
@@ -686,61 +724,89 @@ function advanceVideoPlayback()
 end
 
 function loadVideoBackground(path)
-	-- MP4 playback is deliberately live-only: no disk cache lookup, no BMP
-	-- writes and no per-frame disk reads. Decode and upload each frame directly.
 	videoPlayback.diskEntry=nil
+	videoPlayback.cacheRecording=false
+	videoPlayback.cacheFinalizeRequested=false
+	videoPlayback.cacheWriterRunning=false
+	videoPlayback.cacheQueue={}
+	videoPlayback.cacheQueueHead=1
+	videoPlayback.cacheQueueTail=0
+	-- A completed cache is immediately usable, including on devices without
+	-- an available FFmpeg decoder.
+	local cacheDir=videoCacheDirectory(path)
+	local complete=videoLoadDiskManifest(path,cacheDir)
+	if complete then
+		videoPlayback.path=path
+		videoPlayback.diskEntry=complete
+		videoPlayback.diskIndex=0
+		videoPlayback.width=complete.w
+		videoPlayback.height=complete.h
+		videoPlayback.nextFrameDue=0
+		videoShowDiskFrame(1)
+		return true
+	end
 	if not videoLibOk then
-		if notf then
-			notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6)
-		end
+		if notf then notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6) end
 		return false
 	end
-
 	if not videoTextureMemoryApiOk and not videoTextureFileApiOk then
 		if notf then notf.addNotification("Your ImGui build has no supported texture loading API.", 6) end
 		return false
 	end
-	local handle = videoLib.video_open(path)
+	local handle=videoLib.video_open(path)
 	if isNullVideoHandle(handle) then
-		customImgLoadError = true
-		if notf then
-			notf.addNotification("Could not open video file: " .. path, 6)
-		end
+		customImgLoadError=true
+		if notf then notf.addNotification("Could not open video file: "..path,6) end
 		return false
 	end
-
-	local width = tonumber(videoLib.video_get_width(handle))
-	local height = tonumber(videoLib.video_get_height(handle))
-	if not validVideoDimensions(width, height) then
+	local width=tonumber(videoLib.video_get_width(handle))
+	local height=tonumber(videoLib.video_get_height(handle))
+	if not validVideoDimensions(width,height) then
 		videoLib.video_close(handle)
-		customImgLoadError = true
-		if notf then
-			notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.", 6)
-		end
+		customImgLoadError=true
+		if notf then notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.",6) end
 		return false
 	end
-
-	videoPlayback.path = path
-	videoPlayback.diskEntry = nil
-	videoPlayback.cacheDir = nil
-	videoPlayback.cacheFrames = nil
-	videoPlayback.cacheBytes = 0
-	videoPlayback.cacheResumeSkip = 0
-	videoPlayback.decodedFrameCount = 0
-	-- Disable all synchronous per-frame disk writes; these were throttling decode.
-	videoPlayback.cacheFailed = true
-	videoPlayback.handle = handle
-	videoPlayback.width = width
-	videoPlayback.height = height
-	local rgbaBytes = width * height * 4
-	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
-	videoPlayback.bmpCapacity = 54 + rgbaBytes
-	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
-	videoPlayback.ptsBuffer = ffi.new("double[1]")
-	videoPlayback.nextFrameDue = 0
-	videoPlayback.lastPts = nil
-	videoPlayback.decodeErrorNotified = false
-	videoPlayback.errorNotified = false
+	videoPlayback.path=path
+	videoPlayback.diskEntry=nil
+	videoPlayback.cacheDir=cacheDir
+	videoPlayback.cacheFrames=videoLoadProgress(path,cacheDir)
+	if videoPlayback.cacheFrames and (videoPlayback.cacheFrames.w~=width or videoPlayback.cacheFrames.h~=height) then
+		videoPlayback.cacheFrames=nil
+	end
+	if videoPlayback.cacheFrames then
+		videoPlayback.cacheResumeSkip=#videoPlayback.cacheFrames.frames
+		videoPlayback.cacheFrames=videoPlayback.cacheFrames.frames
+		videoPlayback.cacheBytes=0
+		for _,fr in ipairs(videoPlayback.cacheFrames) do
+			local f=io.open(fr.path,"rb")
+			if f then videoPlayback.cacheBytes=videoPlayback.cacheBytes+(f:seek("end") or 0); f:close() end
+		end
+	else
+		videoPlayback.cacheFrames={}
+		videoPlayback.cacheResumeSkip=0
+		videoPlayback.cacheBytes=0
+	end
+	videoPlayback.cacheFailed=false
+	videoPlayback.decodedFrameCount=0
+	videoPlayback.cacheRecording=true
+	videoPlayback.cacheFinalizeRequested=false
+	videoPlayback.cacheQueue={}
+	videoPlayback.cacheQueueHead=1
+	videoPlayback.cacheQueueTail=0
+	videoPlayback.handle=handle
+	videoPlayback.width=width
+	videoPlayback.height=height
+	local rgbaBytes=width*height*4
+	videoPlayback.rgbaBuffer=ffi.new("uint8_t[?]",rgbaBytes)
+	videoPlayback.bmpCapacity=54+rgbaBytes
+	videoPlayback.bmpBuffer=ffi.new("uint8_t[?]",videoPlayback.bmpCapacity)
+	videoPlayback.ptsBuffer=ffi.new("double[1]")
+	videoPlayback.nextFrameDue=0
+	videoPlayback.lastPts=nil
+	videoPlayback.decodeErrorNotified=false
+	videoPlayback.errorNotified=false
+	videoStartCacheWriter()
 	return true
 end
 
