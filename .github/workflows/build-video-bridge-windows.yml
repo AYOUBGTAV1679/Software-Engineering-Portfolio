@@ -117,3 +117,5 @@ jobs:
           path: SW-Scoreboard-Pro-Windows-x86-Full-Package.zip
           if-no-files-found: error
           retention-days: 30
+
+# Build trigger refresh: keeps the package workflow path-filtered and unchanged in behavior.
