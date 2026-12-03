@@ -257,6 +257,31 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
 }
 
 
+/* Rewind an already-open decoder for gap-minimized looping.
+ * Keeping the demuxer/codec contexts alive avoids reopening the file and
+ * reallocating decoder state at every end-of-stream. Returns 1 on success.
+ */
+API int video_rewind(void *handle) {
+    VideoHandle *v = (VideoHandle *)handle;
+    if (!v || !v->fmt_ctx || !v->codec_ctx || v->video_stream_index < 0)
+        return 0;
+
+    AVStream *stream = v->fmt_ctx->streams[v->video_stream_index];
+    int64_t target = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
+    if (av_seek_frame(v->fmt_ctx, v->video_stream_index, target, AVSEEK_FLAG_BACKWARD) < 0)
+        return 0;
+
+    avcodec_flush_buffers(v->codec_ctx);
+    avformat_flush(v->fmt_ctx);
+    if (v->packet) av_packet_unref(v->packet);
+    if (v->frame) av_frame_unref(v->frame);
+    if (v->rgba_frame) av_frame_unref(v->rgba_frame);
+    v->input_eof = 0;
+    v->flush_sent = 0;
+    return 1;
+}
+
+
 /* Wrap one decoded BGRA frame in a top-down 32-bit BMP header in caller memory.
  * Pixel bytes are already in BMP's BGRA byte order, so this avoids a full-frame
  * channel-swizzle pass. Returns byte count, or 0 if output capacity is too small.
