@@ -305,6 +305,7 @@ if ffiOk then
 		int   video_async_width(void *handle);
 		int   video_async_height(void *handle);
 		double video_async_duration(void *handle);
+		double video_get_duration(const char *path);
 		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
 		int   video_async_finished(void *handle);
 		void  video_async_close(void *handle);
@@ -491,7 +492,7 @@ local function getFileSize(path)
 	return size
 end
 
-local function loadVideoDiskManifest(path, dir)
+local function loadVideoDiskManifest(path, dir, expectedDuration)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
 	local ok, entry = pcall(function()
@@ -505,11 +506,9 @@ local function loadVideoDiskManifest(path, dir)
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
 			local framePath = dir .. "frame" .. i .. ".bmp"
-			-- Preserve real variable-frame-rate timing. Only reject clearly
-			-- corrupt or implausibly long manifest values; do not force every
-			-- legitimate frame interval below an arbitrary 250 ms ceiling.
 			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
+			if size < 54 then return nil end
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
 		end
@@ -518,6 +517,16 @@ local function loadVideoDiskManifest(path, dir)
 	f:close()
 	if not ok or not entry then return nil end
 	for _, frame in ipairs(entry.frames) do entry.totalDuration = entry.totalDuration + frame.delay end
+
+	-- Old manifests only recorded source size. A partial cache can therefore
+	-- look valid even when it contains (for example) 14 seconds of a longer MP4.
+	-- Compare its accumulated frame time with FFmpeg's current source duration.
+	if expectedDuration and expectedDuration > 0 then
+		local tolerance = math.max(0.75, expectedDuration * 0.02)
+		if entry.totalDuration + tolerance < expectedDuration then
+			return nil
+		end
+	end
 	return entry
 end
 
@@ -556,7 +565,10 @@ local function startVideoDiskCache(path)
 	gifEnsureDir("moonloader\\resource\\SW-Scoreboard-Pro")
 	gifEnsureDir(videoDiskCacheRoot)
 	gifEnsureDir(dir)
-	local cached = loadVideoDiskManifest(path, dir)
+	-- Read duration from the actual MP4 before trusting a legacy cache.
+	-- The native helper opens metadata only and immediately releases its handle.
+	local sourceDuration = tonumber(videoLib.video_get_duration(path)) or 0
+	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
 		videoPlayback.width, videoPlayback.height = cached.width, cached.height
