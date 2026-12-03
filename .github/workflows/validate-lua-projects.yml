@@ -60,7 +60,7 @@ jobs:
               -type f -name '*.lua' -print0 | sort -z
           )
 
-          if [ "${#lua_files[@]}" -ne 31 ]; then
+          if [ "${#lua_files[@]}" -ne 33 ]; then
             printf 'Expected 33 Lua files, found %s\n' "${#lua_files[@]}"
             exit 1
           fi
