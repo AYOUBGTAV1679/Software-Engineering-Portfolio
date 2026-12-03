@@ -318,7 +318,7 @@ local videoPlayback = {
 	nextFrameDue = 0, texture = nil, lastPts = nil,
 	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
-	diskEntry = nil, diskIndex = 1, cacheDir = nil, cacheFrames = nil, cacheBytes = 0, cacheFailed = false,
+	diskEntry = nil, diskIndex = 1, cacheDir = nil, cacheFrames = nil, cacheBytes = 0, cacheFailed = false, cacheResumeSkip = 0,
 }
 -- MoonLoader ImGui builds expose different names for the same in-memory
 -- image loader. Keep both variants; some builds only provide the FileInMemory
@@ -352,32 +352,68 @@ local function videoCacheDirectory(path)
  if not doesDirectoryExist(dir) then createDirectory(dir) end
  return dir
 end
-local function videoLoadDiskManifest(path, dir)
- local f=io.open(dir.."manifest.txt","r"); if not f then return nil end
+-- Cache files are journaled after EACH completed BMP write. A partial journal
+-- is deliberately separate from manifest.txt: only EOF promotes it to complete.
+local function videoReadCacheIndex(path, dir, fileName)
+ local f=io.open(dir..fileName,"r"); if not f then return nil end
  local ok, entry=pcall(function()
   local sourceSize=tonumber(f:read("*l")); local w=tonumber(f:read("*l"))
   local h=tonumber(f:read("*l")); local count=tonumber(f:read("*l"))
-  if sourceSize~=videoSourceSize(path) or not validVideoDimensions(w,h) or not count or count<1 or count>100000 then return nil end
+  if sourceSize~=videoSourceSize(path) or not validVideoDimensions(w,h)
+    or not count or count<1 or count>100000 then return nil end
   local frames={}
   for i=1,count do
-   local delay=tonumber(f:read("*l")); local fp=dir..string.format("frame%06d.bmp",i)
-   local sf=io.open(fp,"rb"); local size=nil
-   if sf then size=sf:seek("end"); sf:close() end
-   if not delay or delay<=0 or not size or size<54 then return nil end
+   local delay=tonumber(f:read("*l"))
+   local fp=dir..string.format("frame%06d.bmp",i)
+   local sf=io.open(fp,"rb"); local size,signature
+   if sf then size=sf:seek("end"); signature=sf:read(2); sf:close() end
+   if not delay or delay<=0 or not size or size<54 or signature~="BM" then return nil end
    frames[i]={path=fp,delay=delay}
   end
-  return {frames=frames,w=w,h=h}
+  return {frames=frames,w=w,h=h,cacheDir=dir}
  end)
- f:close(); if ok then return entry end
+ f:close()
+ if ok then return entry end
  return nil
 end
+local function videoLoadDiskManifest(path, dir)
+ return videoReadCacheIndex(path,dir,"manifest.txt")
+end
+local function videoLoadProgress(path, dir)
+ return videoReadCacheIndex(path,dir,"progress.txt")
+end
+local function videoWriteCacheIndex(path, entry, fileName)
+ local tmp=io.open(entry.cacheDir..fileName..".tmp","w"); if not tmp then return false end
+ local ok=pcall(function()
+  tmp:write(tostring(videoSourceSize(path) or 0),"\\n",tostring(entry.w),"\\n",tostring(entry.h),"\\n",tostring(#entry.frames),"\\n")
+  for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\\n") end
+  tmp:flush()
+ end)
+ local closeOk=pcall(function() tmp:close() end)
+ if not ok or not closeOk then pcall(os.remove,entry.cacheDir..fileName..".tmp"); return false end
+ -- Windows rename cannot replace an existing file. Keep the old journal until
+ -- the new one is complete, then rotate through a backup.
+ local target=entry.cacheDir..fileName
+ local backup=target..".bak"
+ pcall(os.remove,backup)
+ if doesFileExist(target) then
+  if not os.rename(target,backup) then pcall(os.remove,entry.cacheDir..fileName..".tmp"); return false end
+ end
+ if os.rename(entry.cacheDir..fileName..".tmp",target) then
+  pcall(os.remove,backup)
+  return true
+ end
+ if doesFileExist(backup) then pcall(os.rename,backup,target) end
+ return false
+end
+local function videoSaveProgress(path, entry)
+ return videoWriteCacheIndex(path,entry,"progress.txt")
+end
 local function videoSaveDiskManifest(path, entry)
- local tmp=io.open(entry.cacheDir.."manifest.tmp","w"); if not tmp then return false end
- tmp:write(tostring(videoSourceSize(path) or 0),"\n",tostring(entry.w),"\n",tostring(entry.h),"\n",tostring(#entry.frames),"\n")
- for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\n") end
- tmp:close()
- os.remove(entry.cacheDir.."manifest.txt")
- return os.rename(entry.cacheDir.."manifest.tmp",entry.cacheDir.."manifest.txt") ~= nil
+ if not videoWriteCacheIndex(path,entry,"manifest.txt") then return false end
+ pcall(os.remove,entry.cacheDir.."progress.txt")
+ pcall(os.remove,entry.cacheDir.."progress.txt.bak")
+ return true
 end
 -- Defer destruction: ImGui draw lists/ModLoader render hooks may still reference
 -- the previous D3D texture during the current RenderScene cycle.
@@ -539,22 +575,33 @@ function advanceVideoPlayback()
 		return
 	end
 
-	-- Persist every decoded full-resolution BMP frame for later playback.
+	-- Resume interrupted caching: decode from frame 1 to preserve exact order,
+	-- but never rewrite the already journaled prefix.
 	if videoPlayback.cacheFrames and not videoPlayback.cacheFailed then
 		local frameBytes=tonumber(bmpSize)
-		local n=#videoPlayback.cacheFrames+1
-		local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
-		local out=io.open(fp,"wb")
-		if out then
-			local wrote,writeResult=pcall(function() local result=out:write(ffi.string(bmp,frameBytes)); out:close(); return result end)
-			if wrote and writeResult then
-				videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
-				videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
+		local n=(videoPlayback.decodedFrameCount or 0)+1
+		videoPlayback.decodedFrameCount=n
+		if n> (videoPlayback.cacheResumeSkip or 0) then
+			local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
+			local out=io.open(fp,"wb")
+			if out then
+				local wrote,writeResult=pcall(function()
+					local result=out:write(ffi.string(bmp,frameBytes))
+					out:flush(); out:close(); return result
+				end)
+				if wrote and writeResult then
+					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
+					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
+					local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+					if not videoSaveProgress(videoPlayback.path,journal) then
+						videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+					end
+				else
+					pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+				end
 			else
-				pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+				videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
 			end
-		else
-			videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
 		end
 	end
 
@@ -617,6 +664,7 @@ function loadVideoBackground(path)
 		videoPlayback.handle=nil
 		return videoShowDiskFrame(1)
 	end
+	local partial=videoLoadProgress(path,cacheDir)
 	videoPlayback.diskEntry=nil
 	if not videoLibOk then
 		if notf then
@@ -652,8 +700,14 @@ function loadVideoBackground(path)
 	videoPlayback.path = path
 	videoPlayback.diskEntry = nil
 	videoPlayback.cacheDir = cacheDir
-	videoPlayback.cacheFrames = {}
+	videoPlayback.cacheFrames = partial and partial.frames or {}
 	videoPlayback.cacheBytes = 0
+	for _,fr in ipairs(videoPlayback.cacheFrames) do
+		local sf=io.open(fr.path,"rb")
+		if sf then videoPlayback.cacheBytes=videoPlayback.cacheBytes+(sf:seek("end") or 0); sf:close() end
+	end
+	videoPlayback.cacheResumeSkip = #videoPlayback.cacheFrames
+	videoPlayback.decodedFrameCount = 0
 	videoPlayback.cacheFailed = false
 	videoPlayback.handle = handle
 	videoPlayback.width = width
