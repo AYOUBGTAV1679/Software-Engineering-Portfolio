@@ -319,7 +319,7 @@ local videoPlayback = {
 	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 	diskEntry = nil, diskIndex = 1, cacheDir = nil, cacheFrames = nil, cacheBytes = 0, cacheFailed = false, cacheResumeSkip = 0,
-	cacheQueue = nil, cacheQueueHead = 1, cacheQueueTail = 0, cacheWriterRunning = false, cacheFinalizeRequested = false, cacheRecording = false,
+	cacheQueue = nil, cacheQueueHead = 1, cacheQueueTail = 0, cacheWriterRunning = false, cacheFinalizeRequested = false, cacheRecording = false, cacheGeneration = 0,
 }
 -- MoonLoader ImGui builds expose different names for the same in-memory
 -- image loader. Keep both variants; some builds only provide the FileInMemory
@@ -386,12 +386,12 @@ end
 local function videoWriteCacheIndex(path, entry, fileName)
  local tmp=io.open(entry.cacheDir..fileName..".tmp","w"); if not tmp then return false end
  local ok=pcall(function()
-  tmp:write(tostring(videoSourceSize(path) or 0),"\n",tostring(entry.w),"\n",tostring(entry.h),"\n",tostring(#entry.frames),"\n")
-  for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\n") end
-  tmp:flush()
+  assert(tmp:write(tostring(videoSourceSize(path) or 0),"\n",tostring(entry.w),"\n",tostring(entry.h),"\n",tostring(#entry.frames),"\n"))
+  for _,fr in ipairs(entry.frames) do assert(tmp:write(string.format("%.9f",fr.delay),"\n")) end
+  assert(tmp:flush())
  end)
- local closeOk=pcall(function() tmp:close() end)
- if not ok or not closeOk then pcall(os.remove,entry.cacheDir..fileName..".tmp"); return false end
+ local closeOk,closeResult=pcall(function() return tmp:close() end)
+ if not ok or not closeOk or not closeResult then pcall(os.remove,entry.cacheDir..fileName..".tmp"); return false end
  -- Windows rename cannot replace an existing file. Keep the old journal until
  -- the new one is complete, then rotate through a backup.
  local target=entry.cacheDir..fileName
@@ -423,33 +423,44 @@ end
 local function videoStartCacheWriter()
  if videoPlayback.cacheWriterRunning then return end
  videoPlayback.cacheWriterRunning=true
+ -- Capture this playback's state. A later background switch increments the
+ -- generation, so an old coroutine can never write into the new video's cache.
+ local generation=videoPlayback.cacheGeneration or 0
+ local queue=videoPlayback.cacheQueue
+ local path=videoPlayback.path
+ local cacheDir=videoPlayback.cacheDir
+ local frames=videoPlayback.cacheFrames
+ local width,height=videoPlayback.width,videoPlayback.height
  lua_thread.create(function()
-  while videoPlayback.cacheWriterRunning do
-   local queue=videoPlayback.cacheQueue
-   local head=videoPlayback.cacheQueueHead or 1
+  local head=1
+  while videoPlayback.cacheWriterRunning and generation==(videoPlayback.cacheGeneration or 0) do
    local tail=videoPlayback.cacheQueueTail or 0
    if queue and head<=tail then
     local item=queue[head]
     queue[head]=nil
-    videoPlayback.cacheQueueHead=head+1
+    head=head+1
+    if generation==(videoPlayback.cacheGeneration or 0) then
+     videoPlayback.cacheQueueHead=head
+    end
     if item and not videoPlayback.cacheFailed then
-     local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",item.index)
+     local fp=cacheDir..string.format("frame%06d.bmp",item.index)
      local out=io.open(fp,"wb")
      local ok=false
      if out then
       local wrote=pcall(function()
        assert(out:write(item.data))
-       out:flush()
+       assert(out:flush())
       end)
-      local closed=pcall(function() out:close() end)
-      ok=wrote and closed
+      local closed,closeResult=pcall(function() return out:close() end)
+      ok=wrote and closed and closeResult~=nil
      end
+     if generation~=(videoPlayback.cacheGeneration or 0) then break end
      if ok then
       videoPlayback.cacheBytes=videoPlayback.cacheBytes+#item.data
-      videoPlayback.cacheFrames[item.index]={path=fp,delay=item.delay,texture=nil}
+      frames[item.index]={path=fp,delay=item.delay,texture=nil}
       if item.index%10==0 then
-       local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-       if not videoSaveProgress(videoPlayback.path,journal) then
+       local journal={frames=frames,w=width,h=height,cacheDir=cacheDir}
+       if not videoSaveProgress(path,journal) then
         videoPlayback.cacheFailed=true
        end
       end
@@ -457,29 +468,31 @@ local function videoStartCacheWriter()
       videoPlayback.cacheFailed=true
      end
     end
-    -- Always yield while draining too; otherwise this coroutine can starve
-    -- MoonLoader's render/update scheduler when the queue is non-empty.
     wait(0)
    elseif videoPlayback.cacheFinalizeRequested then
-    if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
-     local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-     if videoSaveDiskManifest(videoPlayback.path,entry) then
-      -- Switch to the completed cache on the next render tick. The texture
-      -- upload itself stays in advanceVideoPlayback's render path.
-      videoPlayback.diskEntry=entry
-      videoPlayback.diskIndex=0
+    if not videoPlayback.cacheFailed and frames and #frames>0 then
+     local entry={frames=frames,w=width,h=height,cacheDir=cacheDir}
+     if videoSaveDiskManifest(path,entry) then
+      if generation==(videoPlayback.cacheGeneration or 0) then
+       videoPlayback.diskEntry=entry
+       videoPlayback.diskIndex=0
+      end
      else
       videoPlayback.cacheFailed=true
      end
     end
-    videoPlayback.cacheWriterRunning=false
-    videoPlayback.cacheRecording=false
+    if generation==(videoPlayback.cacheGeneration or 0) then
+     videoPlayback.cacheWriterRunning=false
+     videoPlayback.cacheRecording=false
+    end
+    break
    else
     wait(10)
    end
-   if videoPlayback.cacheFailed then
+   if videoPlayback.cacheFailed and generation==(videoPlayback.cacheGeneration or 0) then
     videoPlayback.cacheWriterRunning=false
     videoPlayback.cacheRecording=false
+    break
    end
   end
  end)
@@ -723,6 +736,9 @@ function advanceVideoPlayback()
 end
 
 function loadVideoBackground(path)
+	videoPlayback.cacheGeneration=(videoPlayback.cacheGeneration or 0)+1
+	videoPlayback.cacheWriterRunning=false
+	videoPlayback.cacheRecording=false
 	videoPlayback.diskEntry=nil
 	videoPlayback.cacheRecording=false
 	videoPlayback.cacheFinalizeRequested=false
@@ -981,6 +997,11 @@ function advanceGifPlayback()
 end
 
 function loadCustomBackground()
+	-- Cancel the previous video's cache coroutine before replacing its shared state.
+	videoPlayback.cacheGeneration=(videoPlayback.cacheGeneration or 0)+1
+	videoPlayback.cacheWriterRunning=false
+	videoPlayback.cacheRecording=false
+	videoPlayback.cacheFinalizeRequested=false
 	-- Release the previous native decoder and video texture when switching
 	-- backgrounds; otherwise every video selection can leak GPU memory.
 	if videoPlayback.handle and videoLibOk then
@@ -1897,6 +1918,9 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		videoPlayback.cacheGeneration=(videoPlayback.cacheGeneration or 0)+1
+		videoPlayback.cacheWriterRunning=false
+		videoPlayback.cacheRecording=false
 		-- Flush the latest partial-cache checkpoint on a normal script unload.
 		if videoPlayback.cacheFrames and not videoPlayback.cacheFailed and #videoPlayback.cacheFrames>0 and videoPlayback.cacheDir then
 			local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
