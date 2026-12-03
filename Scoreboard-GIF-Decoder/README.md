@@ -82,3 +82,8 @@ The 128×128 fixture extends coverage through the 9-to-10, 10-to-11, and 11-to-1
 ## License
 
 No project-specific license file is currently included for this project. Review the source and any upstream notices before redistributing or reusing it; publication in this portfolio does not by itself grant additional redistribution rights.
+
+
+## Video texture lifetime fix
+
+The video playback path now defers releasing replaced ImGui textures for eight playback frames to avoid freeing a Direct3D texture while GTA SA or ModLoader may still be rendering it. This change is included in the current Lua script; in-game verification is still required.
