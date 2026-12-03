@@ -3,7 +3,9 @@
 local M = {}
 
 local FALLBACK_DELAY = 1 / 30
-local MAX_PTS_DELTA = 5
+-- Ignore timestamp jumps that would freeze a frame at the end of a loop.
+-- 250 ms is a generous VFR allowance while preventing multi-second blank holds.
+local MAX_PTS_DELTA = 0.25
 
 local function isFiniteNumber(value)
 	return type(value) == "number"
