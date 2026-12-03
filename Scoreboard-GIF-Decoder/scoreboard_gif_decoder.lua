@@ -323,6 +323,7 @@ local videoPlayback = {
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
+	cacheLimitReached = false,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -556,6 +557,7 @@ local function startVideoDiskCache(path)
 	videoPlayback.cacheBuilding = true
 	videoPlayback.cacheReady = false
 	videoPlayback.cacheBytes = 0
+	videoPlayback.cacheLimitReached = false
 	videoPlayback.cacheSourceSize = getFileSize(path) or 0
 	return false
 end
@@ -634,10 +636,20 @@ function advanceVideoPlayback()
 		if bmpSize <= 0 then
 			videoPlayback.decodeErrorNotified = true
 		elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
-			videoPlayback.decodeErrorNotified = true
+			-- Stop decoding exactly once at the cap. Keep the frames already
+			-- cached and loop that partial clip instead of polling the decoder
+			-- every game frame and spamming the same warning repeatedly.
+			videoPlayback.cacheLimitReached = true
 			videoPlayback.cacheBuilding = false
-			videoPlayback.cacheReady = false
-			if notf then notf.addNotification("MP4 cache stopped: the 512 MB disk-cache limit was reached. Shorten the video.", 8) end
+			videoPlayback.cacheReady = #videoPlayback.diskFrames > 0
+			if videoPlayback.asyncHandle then
+				pcall(videoLib.video_async_close, videoPlayback.asyncHandle)
+				videoPlayback.asyncHandle = nil
+			end
+			if not videoPlayback.decodeErrorNotified then
+				videoPlayback.decodeErrorNotified = true
+				if notf then notf.addNotification("MP4 cache reached 512 MB. Playing the cached portion in a loop; use a shorter or lower-resolution video for full playback.", 8) end
+			end
 		else
 			local index = #videoPlayback.diskFrames + 1
 			if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
@@ -694,6 +706,7 @@ function loadVideoBackground(path)
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
+	videoPlayback.cacheLimitReached = false
 	videoPlayback.errorNotified = false
 	videoPlayback.loopPending = false
 	videoPlayback.frameSerial = 0
