@@ -304,6 +304,7 @@ if ffiOk then
 		int   video_async_status(void *handle);
 		int   video_async_width(void *handle);
 		int   video_async_height(void *handle);
+		double video_async_duration(void *handle);
 		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
 		int   video_async_finished(void *handle);
 		void  video_async_close(void *handle);
@@ -493,7 +494,7 @@ end
 -- Bump this whenever cache timing/completion semantics change. Older manifests
 -- may describe an incomplete clip (for example, a 20-second source cached to
 -- only 14 seconds by an earlier decoder). Never reuse those partial caches.
-local VIDEO_CACHE_FORMAT = "SW_SCOREBOARD_VIDEO_CACHE_V2"
+local VIDEO_CACHE_FORMAT = "SW_SCOREBOARD_VIDEO_CACHE_V3"
 
 local function loadVideoDiskManifest(path, dir)
 	local f = io.open(videoManifestPath(dir), "r")
@@ -731,19 +732,42 @@ function advanceVideoPlayback()
 		end
 	end
 
-	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
-		-- The native function returns true only after EOF and after every
-		-- decoded frame in its queue has been consumed.
-		videoLib.video_async_close(videoPlayback.asyncHandle)
-		videoPlayback.asyncHandle = nil
-		videoPlayback.eofReached = true
-		if videoPlayback.cacheBuilding then
-			if finishVideoDiskCache() then
-				videoPlayback.prebufferReady = true
-				showCachedVideoFrame(now)
-			elseif not videoPlayback.errorNotified then
-				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("MP4 frame cache could not be finalized.", 7) end
+	if videoPlayback.asyncHandle then
+		local finishState = tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle))
+		if finishState == 1 or finishState == -1 then
+			-- A decoder error is NOT EOF. Never publish a partial cache as a
+			-- complete clip: that was the cause of short videos looping early.
+			local failed = finishState == -1
+			local expectedDuration = tonumber(videoLib.video_async_duration(videoPlayback.asyncHandle)) or 0
+			local cachedDuration = videoDiskBufferSeconds()
+			videoLib.video_async_close(videoPlayback.asyncHandle)
+			videoPlayback.asyncHandle = nil
+			videoPlayback.eofReached = not failed
+			if videoPlayback.cacheBuilding then
+				local durationTolerance = math.max(0.75, expectedDuration * 0.02)
+				local durationComplete = expectedDuration <= 0
+					or cachedDuration + durationTolerance >= expectedDuration
+				if not failed and durationComplete and finishVideoDiskCache() then
+					videoPlayback.prebufferReady = true
+					showCachedVideoFrame(now)
+				else
+					videoPlayback.cacheBuilding = false
+					videoPlayback.cacheReady = false
+					os.remove(videoManifestPath(videoPlayback.diskCacheDir))
+					for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+						if frame.texture then releaseVideoTexture(frame.texture) end
+						os.remove(frame.path)
+					end
+					videoPlayback.diskFrames = {}
+					videoPlayback.diskFrameIndex = 1
+					videoPlayback.prebufferReady = false
+					customBackground = nil
+					if not videoPlayback.errorNotified then
+						videoPlayback.errorNotified = true
+						local reason = failed and "FFmpeg decoder error" or "decoded duration shorter than the MP4 duration"
+						if notf then notf.addNotification("MP4 cache rejected: " .. reason .. ". Partial frames were discarded.", 8) end
+					end
+				end
 			end
 		end
 	end
