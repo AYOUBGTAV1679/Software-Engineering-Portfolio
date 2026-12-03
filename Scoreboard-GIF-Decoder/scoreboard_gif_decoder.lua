@@ -478,13 +478,18 @@ local function removeVideoCacheTree(dir)
 end
 
 local function cleanupTemporaryVideoCache()
-	-- Keep deletion strictly inside the dedicated temporary MP4 cache root.
+	-- Remove the persistent MP4 frame cache, including leftovers after a crash.
 	local ok, exists = pcall(doesDirectoryExist, videoDiskCacheRoot)
-	if not ok or not exists then return false end
-	local cleanOk = pcall(removeVideoCacheTree, videoDiskCacheRoot)
-	-- The root itself may remain if the runtime cannot remove non-empty folders;
-	-- all frame/manifest files are still removed recursively where supported.
-	return cleanOk
+	if ok and exists then
+		pcall(removeVideoCacheTree, videoDiskCacheRoot)
+	end
+
+	-- Older ImGui wrappers use a small set of temporary BMP files as a
+	-- texture-loading fallback. Reclaim those too after normal/forced exits.
+	for slot = 1, 4 do
+		pcall(os.remove, videoFramePrefix .. tostring(slot) .. ".bmp")
+	end
+	return true
 end
 
 local function videoCacheKey(path)
