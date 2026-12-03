@@ -122,19 +122,11 @@ API void *video_open(const char *path) {
         return NULL;
     }
 
-    /* Scoreboard backgrounds are displayed in a small UI area. Cap decoded
-       output at 640x360 (preserving aspect ratio) to cut conversion, disk I/O,
-       and texture-upload bandwidth by up to 4x for 720p input. */
-    double scale = 1.0;
-    if (v->source_width > 640 || v->source_height > 360) {
-        double sx = 640.0 / (double)v->source_width;
-        double sy = 360.0 / (double)v->source_height;
-        scale = sx < sy ? sx : sy;
-    }
-    v->width = (int)(v->source_width * scale + 0.5);
-    v->height = (int)(v->source_height * scale + 0.5);
-    if (v->width < 1) v->width = 1;
-    if (v->height < 1) v->height = 1;
+    /* Preserve the video's original pixel dimensions exactly.
+       Do not downscale, crop, or resize decoded frames: output dimensions
+       must match the source dimensions supplied by the video stream. */
+    v->width = v->source_width;
+    v->height = v->source_height;
 
     v->frame = av_frame_alloc();
     v->rgba_frame = av_frame_alloc();
