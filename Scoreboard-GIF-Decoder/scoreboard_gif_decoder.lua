@@ -385,8 +385,8 @@ end
 local function videoWriteCacheIndex(path, entry, fileName)
  local tmp=io.open(entry.cacheDir..fileName..".tmp","w"); if not tmp then return false end
  local ok=pcall(function()
-  tmp:write(tostring(videoSourceSize(path) or 0),"\\n",tostring(entry.w),"\\n",tostring(entry.h),"\\n",tostring(#entry.frames),"\\n")
-  for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\\n") end
+  tmp:write(tostring(videoSourceSize(path) or 0),"\n",tostring(entry.w),"\n",tostring(entry.h),"\n",tostring(#entry.frames),"\n")
+  for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\n") end
   tmp:flush()
  end)
  local closeOk=pcall(function() tmp:close() end)
