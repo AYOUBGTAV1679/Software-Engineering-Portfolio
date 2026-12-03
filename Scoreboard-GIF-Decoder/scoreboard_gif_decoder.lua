@@ -316,9 +316,11 @@ end
 local videoPlayback = {
 	path = nil, handle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
+	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
+	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
-local videoFrameSerial = 0
+local videoFramePath = themsDir .. "\\video-frame-current.bmp"
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -339,8 +341,9 @@ function advanceVideoPlayback()
 	if now < videoPlayback.nextFrameDue then return end
 
 	local bufSize = videoPlayback.width * videoPlayback.height * 4
-	local buf = ffi.new("uint8_t[?]", bufSize)
-	local pts = ffi.new("double[1]")
+	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
+	local buf = videoPlayback.rgbaBuffer
+	local pts = videoPlayback.ptsBuffer
 	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
 
 	if result == 0 then
@@ -404,10 +407,9 @@ function advanceVideoPlayback()
 		end
 		return
 	end
-	local bmpCapacity = 54 + bufSize
-	local bmp = ffi.new("uint8_t[?]", bmpCapacity)
+	local bmp = videoPlayback.bmpBuffer
 	local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-		videoPlayback.height, bmp, bmpCapacity)
+		videoPlayback.height, bmp, videoPlayback.bmpCapacity)
 	if bmpSize <= 0 then
 		videoPlayback.nextFrameDue = now + 0.25
 		if not videoPlayback.errorNotified and notf then
@@ -417,8 +419,8 @@ function advanceVideoPlayback()
 		return
 	end
 
-	videoFrameSerial = videoFrameSerial + 1
-	local framePath = themsDir .. "\\video-frame-" .. tostring(videoFrameSerial) .. ".bmp"
+	-- Reuse one temporary BMP slot instead of creating a new disk file per frame.
+	local framePath = videoFramePath
 	local frameFile = io.open(framePath, "wb")
 	if not frameFile then
 		videoPlayback.nextFrameDue = now + 0.5
@@ -434,14 +436,11 @@ function advanceVideoPlayback()
 	local ok, tex = pcall(imgui.CreateTextureFromFile, framePath)
 	if ok and tex then
 		local oldTexture = videoPlayback.texture
-		local oldFramePath = videoPlayback.framePath
 		videoPlayback.texture = tex
-		videoPlayback.framePath = framePath
 		customBackground = tex
 		if oldTexture and type(imgui.ReleaseTexture) == "function" then
 			pcall(imgui.ReleaseTexture, oldTexture)
 		end
-		if oldFramePath then os.remove(oldFramePath) end
 	else
 		os.remove(framePath)
 		videoPlayback.nextFrameDue = now + 0.25
@@ -490,6 +489,11 @@ function loadVideoBackground(path)
 	videoPlayback.handle = handle
 	videoPlayback.width = width
 	videoPlayback.height = height
+	local rgbaBytes = width * height * 4
+	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
+	videoPlayback.bmpCapacity = 54 + rgbaBytes
+	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
+	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
@@ -684,6 +688,10 @@ function loadCustomBackground()
 	videoPlayback.texture = nil
 	videoPlayback.width = 0
 	videoPlayback.height = 0
+	videoPlayback.rgbaBuffer = nil
+	videoPlayback.bmpBuffer = nil
+	videoPlayback.ptsBuffer = nil
+	videoPlayback.bmpCapacity = 0
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	customBackground = nil
