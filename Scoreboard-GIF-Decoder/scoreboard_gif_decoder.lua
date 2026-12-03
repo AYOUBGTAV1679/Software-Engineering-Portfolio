@@ -621,48 +621,57 @@ function advanceVideoPlayback()
 	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
 
 	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
-	local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
-		videoPlayback.width * videoPlayback.height * 4, pts))
-	if result == 1 then
-		local currentPts = tonumber(pts[0])
-		local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-		if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
-			videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
-		end
-		videoPlayback.lastPts = validPts and currentPts or nil
-		local bmp = videoPlayback.bmpBuffer
-		local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-			videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-		if bmpSize <= 0 then
+	-- Once the disk limit is reached, discard decoded frames in batches. The
+	-- previous one-frame-per-render drain kept converting every discarded
+	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
+	local maxPolls = videoPlayback.cacheLimitReached and 24 or 1
+	for pollIndex = 1, maxPolls do
+		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
+			videoPlayback.width * videoPlayback.height * 4, pts))
+		if result == 1 then
+			if not videoPlayback.cacheLimitReached then
+				local currentPts = tonumber(pts[0])
+				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
+				end
+				videoPlayback.lastPts = validPts and currentPts or nil
+				local bmp = videoPlayback.bmpBuffer
+				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+				if bmpSize <= 0 then
+					videoPlayback.decodeErrorNotified = true
+				elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
+					-- Stop caching but keep draining the native decoder to true EOF.
+					videoPlayback.cacheLimitReached = true
+					videoPlayback.cacheBuilding = false
+					videoPlayback.cacheReady = false
+					if not videoPlayback.limitNotified then
+						videoPlayback.limitNotified = true
+						if notf then notf.addNotification("MP4 cache reached 512 MB. Discarding later frames and draining to the real end.", 8) end
+					end
+				else
+					local index = #videoPlayback.diskFrames + 1
+					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
+						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
+						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
+					else
+						videoPlayback.decodeErrorNotified = true
+						videoPlayback.cacheBuilding = false
+						videoPlayback.cacheReady = false
+						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache.", 7) end
+					end
+				end
+			end
+		elseif result == 0 then
+			break
+		else
 			videoPlayback.decodeErrorNotified = true
-		elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
-			-- Stop writing frames, NOT decoding. Drain FFmpeg until its worker
-			-- reports EOF and the native queue is empty. Closing here prevented
-			-- the script from ever observing the video's real end.
-			videoPlayback.cacheLimitReached = true
 			videoPlayback.cacheBuilding = false
 			videoPlayback.cacheReady = false
-			if not videoPlayback.decodeErrorNotified then
-				videoPlayback.decodeErrorNotified = true
-				if notf then notf.addNotification("MP4 cache reached 512 MB. Continuing to decode until the real end; only the cached beginning can loop.", 8) end
-			end
-		else
-			local index = #videoPlayback.diskFrames + 1
-			if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
-				videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-				table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
-			else
-				videoPlayback.decodeErrorNotified = true
-				videoPlayback.cacheBuilding = false
-				videoPlayback.cacheReady = false
-				if notf then notf.addNotification("Could not write an MP4 frame to the disk cache.", 7) end
-			end
+			if notf then notf.addNotification("The MP4 decoder failed while building its frame cache.", 7) end
+			break
 		end
-	elseif result < 0 then
-		videoPlayback.decodeErrorNotified = true
-		videoPlayback.cacheBuilding = false
-		videoPlayback.cacheReady = false
-		if notf then notf.addNotification("The MP4 decoder failed while building its frame cache.", 7) end
 	end
 
 	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
@@ -710,6 +719,7 @@ function loadVideoBackground(path)
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
 	videoPlayback.cacheLimitReached = false
+	videoPlayback.limitNotified = false
 	videoPlayback.eofReached = false
 	videoPlayback.eofNotified = false
 	videoPlayback.errorNotified = false
