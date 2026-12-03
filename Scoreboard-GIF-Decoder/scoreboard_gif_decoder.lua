@@ -582,7 +582,7 @@ local function showCachedVideoFrame(now)
 	-- written instead of keeping the background blank until the whole MP4 ends.
 	-- Do not wrap to frame 1 until the complete cache is finalized.
 	if videoPlayback.diskFrameIndex > #frames then
-		if videoPlayback.cacheReady then
+		if videoPlayback.cacheReady or videoPlayback.cacheLimitReached then
 			videoPlayback.diskFrameIndex = 1
 		else
 			return
@@ -636,19 +636,15 @@ function advanceVideoPlayback()
 		if bmpSize <= 0 then
 			videoPlayback.decodeErrorNotified = true
 		elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
-			-- Stop decoding exactly once at the cap. Keep the frames already
-			-- cached and loop that partial clip instead of polling the decoder
-			-- every game frame and spamming the same warning repeatedly.
+			-- Stop writing frames, NOT decoding. Drain FFmpeg until its worker
+			-- reports EOF and the native queue is empty. Closing here prevented
+			-- the script from ever observing the video's real end.
 			videoPlayback.cacheLimitReached = true
 			videoPlayback.cacheBuilding = false
-			videoPlayback.cacheReady = #videoPlayback.diskFrames > 0
-			if videoPlayback.asyncHandle then
-				pcall(videoLib.video_async_close, videoPlayback.asyncHandle)
-				videoPlayback.asyncHandle = nil
-			end
+			videoPlayback.cacheReady = false
 			if not videoPlayback.decodeErrorNotified then
 				videoPlayback.decodeErrorNotified = true
-				if notf then notf.addNotification("MP4 cache reached 512 MB. Playing the cached portion in a loop; use a shorter or lower-resolution video for full playback.", 8) end
+				if notf then notf.addNotification("MP4 cache reached 512 MB. Continuing to decode until the real end; only the cached beginning can loop.", 8) end
 			end
 		else
 			local index = #videoPlayback.diskFrames + 1
@@ -670,8 +666,15 @@ function advanceVideoPlayback()
 	end
 
 	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
+		-- The native function returns true only after EOF and after every
+		-- decoded frame in its queue has been consumed.
 		videoLib.video_async_close(videoPlayback.asyncHandle)
 		videoPlayback.asyncHandle = nil
+		if videoPlayback.cacheLimitReached and not videoPlayback.eofNotified then
+			videoPlayback.eofReached = true
+			videoPlayback.eofNotified = true
+			if notf then notf.addNotification("MP4 reached its real end. The 512 MB limit prevented caching the entire video; the cached beginning will loop.", 7) end
+		end
 		if videoPlayback.cacheBuilding then
 			if finishVideoDiskCache() then
 				showCachedVideoFrame(now)
@@ -707,6 +710,8 @@ function loadVideoBackground(path)
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
 	videoPlayback.cacheLimitReached = false
+	videoPlayback.eofReached = false
+	videoPlayback.eofNotified = false
 	videoPlayback.errorNotified = false
 	videoPlayback.loopPending = false
 	videoPlayback.frameSerial = 0
