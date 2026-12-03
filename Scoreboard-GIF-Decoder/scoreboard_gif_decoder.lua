@@ -323,7 +323,6 @@ local videoPlayback = {
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
-	cacheLimitReached = false,
 	prebufferReady = false, prebufferSeconds = 8,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
@@ -574,7 +573,6 @@ local function startVideoDiskCache(path)
 	videoPlayback.cacheBuilding = true
 	videoPlayback.cacheReady = false
 	videoPlayback.cacheBytes = 0
-	videoPlayback.cacheLimitReached = false
 	videoPlayback.cacheSourceSize = getFileSize(path) or 0
 	return false
 end
@@ -599,7 +597,7 @@ local function showCachedVideoFrame(now)
 	-- written instead of keeping the background blank until the whole MP4 ends.
 	-- Do not wrap to frame 1 until the complete cache is finalized.
 	if videoPlayback.diskFrameIndex > #frames then
-		if videoPlayback.cacheReady or videoPlayback.cacheLimitReached then
+		if videoPlayback.cacheReady then
 			videoPlayback.diskFrameIndex = 1
 		else
 			return
@@ -681,16 +679,14 @@ function advanceVideoPlayback()
 	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
 
 	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
-	-- Once the disk limit is reached, discard decoded frames in batches. The
-	-- previous one-frame-per-render drain kept converting every discarded
-	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
+	-- Drain a bounded batch each render callback. This avoids the old one-frame
+	-- bottleneck without allocating seconds of full-resolution frames in RAM.
 	local maxPolls = 8
 	for pollIndex = 1, maxPolls do
 		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
 			videoPlayback.width * videoPlayback.height * 4, pts))
 		if result == 1 then
-			if not videoPlayback.cacheLimitReached then
-				local currentPts = tonumber(pts[0])
+			local currentPts = tonumber(pts[0])
 				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
 				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
 					-- The PTS delta belongs to the preceding frame, not both frames.
@@ -704,8 +700,7 @@ function advanceVideoPlayback()
 				if bmpSize <= 0 then
 					videoPlayback.decodeErrorNotified = true
 				else
-					-- Keep every source-resolution frame. The cache is temporary and
-					-- is removed when the script/game exits (or at next startup after a crash).
+					-- Keep every source-resolution frame in the persistent disk cache.
 					local index = #videoPlayback.diskFrames + 1
 					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
 						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
@@ -716,7 +711,6 @@ function advanceVideoPlayback()
 						videoPlayback.cacheReady = false
 						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
 					end
-				end
 			end
 		elseif result == 0 then
 			break
@@ -770,7 +764,6 @@ function loadVideoBackground(path)
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
-	videoPlayback.cacheLimitReached = false
 	videoPlayback.prebufferReady = false
 	videoPlayback.limitNotified = false
 	videoPlayback.eofReached = false
