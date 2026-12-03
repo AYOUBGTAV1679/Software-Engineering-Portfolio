@@ -92,7 +92,7 @@ jobs:
                   IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, 0x8);
                   if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
                   try {
-                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
+                      string[] symbols = { "video_open", "video_get_frame", "video_rewind", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
                       foreach (string symbol in symbols)
                           if (NativeSmoke.GetProcAddress(module, symbol) == IntPtr.Zero) { Console.Error.WriteLine("Missing export: " + symbol); return 11; }
                   } finally { NativeSmoke.FreeLibrary(module); }
@@ -129,6 +129,8 @@ jobs:
               static extern int video_get_frame(IntPtr handle, [Out] byte[] rgba, out double pts);
               [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
               static extern int video_rgba_to_bmp(byte[] rgba, int width, int height, byte[] bmp, int capacity);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern int video_rewind(IntPtr handle);
               [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
               static extern int video_get_width(IntPtr handle);
               [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
@@ -216,13 +218,20 @@ jobs:
                       double eofPts;
                       if (video_get_frame(h, new byte[16], out eofPts) != 0)
                           throw new Exception("decoder did not report EOF after two frames");
+                      if (video_rewind(h) != 1)
+                          throw new Exception("decoder could not rewind without reopening");
+                      double rewindPts;
+                      if (video_get_frame(h, rgba, out rewindPts) != 1)
+                          throw new Exception("decoder did not return the first frame after rewind");
+                      if (rewindPts > previousPts)
+                          throw new Exception("rewound presentation timestamp did not reset");
                   } finally { video_close(h); }
               }
               public static int Main(string[] args) {
                   File.WriteAllBytes(args[0], MakeFixture());
                   RunPass(args[0]);
                   RunPass(args[0]);
-                  Console.WriteLine("PASS: x86 FFmpeg open/decode/PTS/EOF/BMP conversion/reopen");
+                  Console.WriteLine("PASS: x86 FFmpeg open/decode/PTS/EOF/BMP conversion/in-place rewind");
                   return 0;
               }
           }
