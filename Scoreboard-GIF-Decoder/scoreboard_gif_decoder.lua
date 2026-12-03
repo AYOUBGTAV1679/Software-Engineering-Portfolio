@@ -331,6 +331,9 @@ local videoTextureFileApiOk = type(imgui.CreateTextureFromFile) == "function"
 local videoTextureMemoryApiOk = videoTextureMemoryApi ~= nil
 local videoFramePath = themsDir .. "\\video-frame-current.bmp"
 
+-- MP4 uses the same persistent per-source disk-cache model as GIF:
+-- decode frames once, save BMPs + manifest, then reuse them on later loads.
+-- Keep a separate folder so GIF and video frame numbering never collide.
 local videoCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
 local function videoSourceSize(path)
  local f=io.open(path,"rb"); if not f then return nil end
@@ -1761,10 +1764,8 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
-		-- Remove temporary video frames only when the game exits, not on script reload.
-		if quitGame and videoPlayback and videoPlayback.cacheDir then
-			deleteVideoCacheDirectory(videoPlayback.cacheDir)
-		end
+		-- Keep completed video frame caches on disk, matching the GIF cache lifecycle.
+		-- The cache is reused on the next load and invalidated when the source file size changes.
 		if not doesDirectoryExist("moonloader\\config") then
 			createDirectory("moonloader\\config")
 		end
