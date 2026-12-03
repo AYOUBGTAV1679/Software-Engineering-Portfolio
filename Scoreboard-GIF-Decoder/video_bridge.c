@@ -51,8 +51,6 @@ typedef struct {
     int height;
     int source_width;       /* coded dimensions from the input stream */
     int source_height;
-    uint8_t *rgba_buffer;
-    int rgba_buffer_size;
     int input_eof;
     int flush_sent;
 } VideoHandle;
@@ -60,7 +58,6 @@ typedef struct {
 static void video_release(VideoHandle *v) {
     if (!v) return;
 
-    if (v->rgba_buffer) av_free(v->rgba_buffer);
     if (v->packet) av_packet_free(&v->packet);
     if (v->frame) av_frame_free(&v->frame);
     if (v->rgba_frame) av_frame_free(&v->rgba_frame);
@@ -136,28 +133,9 @@ API void *video_open(const char *path) {
         return NULL;
     }
 
-    v->rgba_buffer_size = av_image_get_buffer_size(
-        AV_PIX_FMT_RGBA, v->width, v->height, 1
-    );
-    if (v->rgba_buffer_size <= 0) {
-        video_release(v);
-        return NULL;
-    }
-
-    v->rgba_buffer = (uint8_t *)av_malloc((size_t)v->rgba_buffer_size);
-    if (!v->rgba_buffer) {
-        video_release(v);
-        return NULL;
-    }
-
-    if (av_image_fill_arrays(
-            v->rgba_frame->data,
-            v->rgba_frame->linesize,
-            v->rgba_buffer,
-            AV_PIX_FMT_RGBA,
-            v->width,
-            v->height,
-            1) < 0) {
+    /* Output is written directly into Lua's reusable frame buffer.
+       BGRA matches the byte order expected by 32-bit BMP texture loaders. */
+    if (av_image_get_buffer_size(AV_PIX_FMT_BGRA, v->width, v->height, 1) <= 0) {
         video_release(v);
         return NULL;
     }
@@ -179,6 +157,18 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
                 return -1;
             }
 
+            if (av_image_fill_arrays(
+                    v->rgba_frame->data,
+                    v->rgba_frame->linesize,
+                    out_rgba,
+                    AV_PIX_FMT_BGRA,
+                    v->width,
+                    v->height,
+                    1) < 0) {
+                av_frame_unref(v->frame);
+                return -1;
+            }
+
             v->sws_ctx = sws_getCachedContext(
                 v->sws_ctx,
                 v->source_width,
@@ -186,7 +176,7 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
                 (enum AVPixelFormat)v->frame->format,
                 v->width,
                 v->height,
-                AV_PIX_FMT_RGBA,
+                AV_PIX_FMT_BGRA,
                 SWS_FAST_BILINEAR,
                 NULL,
                 NULL,
@@ -210,8 +200,6 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
                 av_frame_unref(v->frame);
                 return -1;
             }
-
-            memcpy(out_rgba, v->rgba_buffer, (size_t)v->rgba_buffer_size);
 
             if (out_pts) {
                 AVStream *stream = v->fmt_ctx->streams[v->video_stream_index];
@@ -269,10 +257,9 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
 }
 
 
-/* Convert one decoded RGBA frame to a top-down 32-bit BMP in caller memory.
- * Returns the number of bytes written, or 0 when the output buffer is too small.
- * BMP is used because MoonLoader's ImGui wrapper exposes CreateTextureFromMemory,
- * not a raw-RGBA texture constructor.
+/* Wrap one decoded BGRA frame in a top-down 32-bit BMP header in caller memory.
+ * Pixel bytes are already in BMP's BGRA byte order, so this avoids a full-frame
+ * channel-swizzle pass. Returns byte count, or 0 if output capacity is too small.
  */
 static void write_u16_le(uint8_t *p, uint16_t value) {
     p[0] = (uint8_t)(value & 0xff);
@@ -307,14 +294,7 @@ API int video_rgba_to_bmp(const uint8_t *rgba, int width, int height,
     write_u16_le(out_bmp + 28, 32);
     write_u32_le(out_bmp + 34, (uint32_t)pixel_bytes);
 
-    uint8_t *dst = out_bmp + 54;
-    int64_t pixels = (int64_t)width * height;
-    for (int64_t i = 0; i < pixels; ++i) {
-        dst[i * 4 + 0] = rgba[i * 4 + 2];
-        dst[i * 4 + 1] = rgba[i * 4 + 1];
-        dst[i * 4 + 2] = rgba[i * 4 + 0];
-        dst[i * 4 + 3] = rgba[i * 4 + 3];
-    }
+    memcpy(out_bmp + 54, rgba, (size_t)pixel_bytes);
     return (int)total_bytes;
 }
 
