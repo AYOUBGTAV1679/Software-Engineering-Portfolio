@@ -278,7 +278,8 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
  * completed RGBA frames; ImGui texture creation remains on the Lua thread.
  */
 #ifdef _WIN32
-#define VIDEO_ASYNC_QUEUE_CAPACITY 8 /* bounded decode-ahead; disk cache holds the multi-second prebuffer */
+#define VIDEO_ASYNC_MAX_QUEUE_CAPACITY 8
+#define VIDEO_ASYNC_QUEUE_MEMORY_BUDGET (32 * 1024 * 1024)
 
 typedef struct {
     uint8_t *rgba;
@@ -296,7 +297,8 @@ typedef struct {
     int width;
     int height;
     int frame_bytes;
-    VideoAsyncSlot slots[VIDEO_ASYNC_QUEUE_CAPACITY];
+    int queue_capacity;
+    VideoAsyncSlot slots[VIDEO_ASYNC_MAX_QUEUE_CAPACITY];
     int head;
     int tail;
     int count;
@@ -317,7 +319,11 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
     a->width = decoder->width;
     a->height = decoder->height;
     a->frame_bytes = decoder->rgba_buffer_size;
-    for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) {
+    a->queue_capacity = VIDEO_ASYNC_QUEUE_MEMORY_BUDGET / a->frame_bytes;
+    if (a->queue_capacity < 2) a->queue_capacity = 2;
+    if (a->queue_capacity > VIDEO_ASYNC_MAX_QUEUE_CAPACITY)
+        a->queue_capacity = VIDEO_ASYNC_MAX_QUEUE_CAPACITY;
+    for (int i = 0; i < a->queue_capacity; ++i) {
         a->slots[i].rgba = (uint8_t *)malloc((size_t)a->frame_bytes);
         if (!a->slots[i].rgba) {
             for (int j = 0; j < i; ++j) free(a->slots[j].rgba);
@@ -330,7 +336,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
 
     uint8_t *scratch = (uint8_t *)malloc((size_t)a->frame_bytes);
     if (!scratch) {
-        for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) free(a->slots[i].rgba);
+        for (int i = 0; i < a->queue_capacity; ++i) free(a->slots[i].rgba);
         video_release(decoder);
         InterlockedExchange(&a->status, -1);
         InterlockedExchange(&a->eof, 1);
@@ -340,7 +346,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
     InterlockedExchange(&a->status, 1);
     while (InterlockedCompareExchange(&a->stop, 0, 0) == 0) {
         EnterCriticalSection(&a->lock);
-        int full = a->count >= VIDEO_ASYNC_QUEUE_CAPACITY;
+        int full = a->count >= a->queue_capacity;
         LeaveCriticalSection(&a->lock);
         if (full) {
             Sleep(1);
@@ -352,11 +358,11 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
         if (result == 1) {
             EnterCriticalSection(&a->lock);
             if (InterlockedCompareExchange(&a->stop, 0, 0) == 0
-                && a->count < VIDEO_ASYNC_QUEUE_CAPACITY) {
+                && a->count < a->queue_capacity) {
                 VideoAsyncSlot *slot = &a->slots[a->tail];
                 memcpy(slot->rgba, scratch, (size_t)a->frame_bytes);
                 slot->pts = pts;
-                a->tail = (a->tail + 1) % VIDEO_ASYNC_QUEUE_CAPACITY;
+                a->tail = (a->tail + 1) % a->queue_capacity;
                 a->count++;
             }
             LeaveCriticalSection(&a->lock);
@@ -427,7 +433,7 @@ API int video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *
     VideoAsyncSlot *slot = &a->slots[a->head];
     memcpy(out_rgba, slot->rgba, (size_t)a->frame_bytes);
     if (out_pts) *out_pts = slot->pts;
-    a->head = (a->head + 1) % VIDEO_ASYNC_QUEUE_CAPACITY;
+    a->head = (a->head + 1) % a->queue_capacity;
     a->count--;
     LeaveCriticalSection(&a->lock);
     return 1;
@@ -450,7 +456,7 @@ API void video_async_close(void *handle) {
         WaitForSingleObject(a->thread, INFINITE);
         CloseHandle(a->thread);
     }
-    for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) free(a->slots[i].rgba);
+    for (int i = 0; i < a->queue_capacity; ++i) free(a->slots[i].rgba);
     DeleteCriticalSection(&a->lock);
     free(a);
 }
