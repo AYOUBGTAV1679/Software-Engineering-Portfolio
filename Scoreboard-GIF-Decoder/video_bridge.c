@@ -326,7 +326,10 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
     for (int i = 0; i < a->queue_capacity; ++i) {
         a->slots[i].rgba = (uint8_t *)malloc((size_t)a->frame_bytes);
         if (!a->slots[i].rgba) {
-            for (int j = 0; j < i; ++j) free(a->slots[j].rgba);
+            for (int j = 0; j < i; ++j) {
+                free(a->slots[j].rgba);
+                a->slots[j].rgba = NULL;
+            }
             video_release(decoder);
             InterlockedExchange(&a->status, -1);
             InterlockedExchange(&a->eof, 1);
@@ -336,7 +339,10 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
 
     uint8_t *scratch = (uint8_t *)malloc((size_t)a->frame_bytes);
     if (!scratch) {
-        for (int i = 0; i < a->queue_capacity; ++i) free(a->slots[i].rgba);
+        for (int i = 0; i < a->queue_capacity; ++i) {
+            free(a->slots[i].rgba);
+            a->slots[i].rgba = NULL;
+        }
         video_release(decoder);
         InterlockedExchange(&a->status, -1);
         InterlockedExchange(&a->eof, 1);
