@@ -110,6 +110,134 @@ jobs:
           & $exe $dll
           if ($LASTEXITCODE -ne 0) { throw "32-bit DLL smoke test failed." }
 
+      - name: Exercise FFmpeg decode and BMP conversion (32-bit)
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD "SW-Scoreboard-Pro-Windows-x86\\GTA-SA-root"
+          $source = Join-Path $env:RUNNER_TEMP "native-video-test.cs"
+          $exe = Join-Path $env:RUNNER_TEMP "native-video-test.exe"
+          $fixture = Join-Path $env:RUNNER_TEMP "native-video-fixture.avi"
+          $csharp = @'
+          using System;
+          using System.IO;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public class NativeVideoTest {
+              [DllImport("video_bridge.dll", CharSet=CharSet.Ansi, CallingConvention=CallingConvention.Cdecl)]
+              static extern IntPtr video_open(string path);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern int video_get_frame(IntPtr handle, [Out] byte[] rgba, out double pts);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern int video_rgba_to_bmp(byte[] rgba, int width, int height, byte[] bmp, int capacity);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern int video_get_width(IntPtr handle);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern int video_get_height(IntPtr handle);
+              [DllImport("video_bridge.dll", CallingConvention=CallingConvention.Cdecl)]
+              static extern void video_close(IntPtr handle);
+
+              static byte[] Join(params byte[][] parts) {
+                  using (var m = new MemoryStream()) {
+                      foreach (var p in parts) m.Write(p, 0, p.Length);
+                      return m.ToArray();
+                  }
+              }
+              static byte[] Chunk(string id, byte[] data) {
+                  using (var m = new MemoryStream())
+                  using (var w = new BinaryWriter(m)) {
+                      w.Write(Encoding.ASCII.GetBytes(id)); w.Write(data.Length); w.Write(data);
+                      if ((data.Length & 1) != 0) w.Write((byte)0);
+                      return m.ToArray();
+                  }
+              }
+              static byte[] List(string id, params byte[][] chunks) {
+                  var parts = new byte[chunks.Length + 1][];
+                  parts[0] = Encoding.ASCII.GetBytes(id);
+                  Array.Copy(chunks, 0, parts, 1, chunks.Length);
+                  return Chunk("LIST", Join(parts));
+              }
+              static byte[] MakeFixture() {
+                  const int width = 2, height = 2, frameBytes = 16;
+                  byte[] avih;
+                  using (var m = new MemoryStream())
+                  using (var w = new BinaryWriter(m)) {
+                      uint[] v = { 333333, frameBytes * 30, 0, 0x10, 2, 0, 1, frameBytes, width, height, 0, 0, 0, 0 };
+                      foreach (uint x in v) w.Write(x);
+                      avih = m.ToArray();
+                  }
+                  byte[] strh;
+                  using (var m = new MemoryStream())
+                  using (var w = new BinaryWriter(m)) {
+                      w.Write(Encoding.ASCII.GetBytes("vids")); w.Write(Encoding.ASCII.GetBytes("DIB "));
+                      w.Write(0u); w.Write((ushort)0); w.Write((ushort)0); w.Write(0u);
+                      w.Write(1u); w.Write(30u); w.Write(0u); w.Write(2u); w.Write((uint)frameBytes);
+                      w.Write(0xffffffffu); w.Write(0u);
+                      w.Write((short)0); w.Write((short)0); w.Write((short)width); w.Write((short)height);
+                      strh = m.ToArray();
+                  }
+                  byte[] strf;
+                  using (var m = new MemoryStream())
+                  using (var w = new BinaryWriter(m)) {
+                      w.Write(40u); w.Write(width); w.Write(height); w.Write((ushort)1); w.Write((ushort)24);
+                      w.Write(0u); w.Write((uint)frameBytes); w.Write(0); w.Write(0); w.Write(0u); w.Write(0u);
+                      strf = m.ToArray();
+                  }
+                  byte[] strl = List("strl", Chunk("strh", strh), Chunk("strf", strf));
+                  byte[] hdrl = List("hdrl", Chunk("avih", avih), strl);
+                  byte[] f1 = { 255,0,0, 255,255,255, 0,0, 0,0,255, 0,255,0, 0,0 };
+                  byte[] f2 = { 0,255,255, 255,0,255, 0,0, 255,255,0, 0,0,0, 0,0 };
+                  byte[] movi = List("movi", Chunk("00db", f1), Chunk("00db", f2));
+                  byte[] body = Join(Encoding.ASCII.GetBytes("AVI "), hdrl, movi);
+                  return Join(Encoding.ASCII.GetBytes("RIFF"), BitConverter.GetBytes(body.Length), body);
+              }
+              static void RunPass(string path) {
+                  IntPtr h = video_open(path);
+                  if (h == IntPtr.Zero) throw new Exception("video_open rejected the generated AVI fixture");
+                  try {
+                      if (video_get_width(h) != 2 || video_get_height(h) != 2)
+                          throw new Exception("decoded dimensions were not 2x2");
+                      byte[] rgba = new byte[2 * 2 * 4];
+                      double previousPts = -1;
+                      for (int i = 0; i < 2; i++) {
+                          double pts;
+                          int result = video_get_frame(h, rgba, out pts);
+                          if (result != 1) throw new Exception("decoder did not return frame " + (i + 1) + ": " + result);
+                          if (pts < previousPts) throw new Exception("presentation timestamps moved backwards");
+                          previousPts = pts;
+                          if (i == 0) {
+                              byte[] bmp = new byte[54 + rgba.Length];
+                              int bytes = video_rgba_to_bmp(rgba, 2, 2, bmp, bmp.Length);
+                              if (bytes != 70 || bmp[0] != (byte)'B' || bmp[1] != (byte)'M')
+                                  throw new Exception("RGBA-to-BMP conversion returned an invalid BMP");
+                              if (BitConverter.ToInt32(bmp, 22) != -2 || BitConverter.ToUInt16(bmp, 28) != 32)
+                                  throw new Exception("BMP orientation or pixel format is incorrect");
+                          }
+                      }
+                      double eofPts;
+                      if (video_get_frame(h, new byte[16], out eofPts) != 0)
+                          throw new Exception("decoder did not report EOF after two frames");
+                  } finally { video_close(h); }
+              }
+              public static int Main(string[] args) {
+                  File.WriteAllBytes(args[0], MakeFixture());
+                  RunPass(args[0]);
+                  RunPass(args[0]);
+                  Console.WriteLine("PASS: x86 FFmpeg open/decode/PTS/EOF/BMP conversion/reopen");
+                  return 0;
+              }
+          }
+          '@
+          Set-Content -Path $source -Value $csharp -Encoding ASCII
+          $csc = Join-Path $env:WINDIR "Microsoft.NET\\Framework\\v4.0.30319\\csc.exe"
+          & $csc /nologo /platform:x86 /out:$exe $source
+          if ($LASTEXITCODE -ne 0) { throw "Could not compile native decoder test." }
+          $env:PATH = "$root;$env:PATH"
+          Push-Location $root
+          try {
+            & $exe $fixture
+            if ($LASTEXITCODE -ne 0) { throw "Native FFmpeg decoder integration test failed." }
+          } finally { Pop-Location }
+
       - name: Upload full ZIP package
         uses: actions/upload-artifact@v4
         with:
