@@ -435,6 +435,9 @@ function advanceVideoPlayback()
 				videoPlayback.diskEntry=entry; videoPlayback.diskIndex=0
 				videoShowDiskFrame(1)
 				return
+			else
+				videoPlayback.cacheFailed=true
+				videoPlayback.cacheFrames=nil
 			end
 		end
 		-- End of stream: close before reopening and validate the new handle.
@@ -515,8 +518,8 @@ function advanceVideoPlayback()
 			local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
 			local out=io.open(fp,"wb")
 			if out then
-				local wrote,err=pcall(function() out:write(ffi.string(bmp,frameBytes)); out:close() end)
-				if wrote then
+				local wrote,writeResult=pcall(function() local result=out:write(ffi.string(bmp,frameBytes)); out:close(); return result end)
+				if wrote and writeResult then
 					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
 					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
 				else
