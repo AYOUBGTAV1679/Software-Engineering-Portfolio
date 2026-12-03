@@ -686,15 +686,8 @@ function advanceVideoPlayback()
 end
 
 function loadVideoBackground(path)
-	local cacheDir=videoCacheDirectory(path)
-	-- A completed disk cache is retained for persistence/inspection, but it is
-	-- NOT used as the playback source. Re-uploading one BMP from disk per frame
-	-- caused the exact stutter regression reported on slower systems. Always
-	-- decode and present frames through the original live FFmpeg -> memory
-	-- texture path; only incomplete caches are resumed in the background.
-	local cached=videoLoadDiskManifest(path,cacheDir)
-	local partial=nil
-	if not cached then partial=videoLoadProgress(path,cacheDir) end
+	-- MP4 playback is deliberately live-only: no disk cache lookup, no BMP
+	-- writes and no per-frame disk reads. Decode and upload each frame directly.
 	videoPlayback.diskEntry=nil
 	if not videoLibOk then
 		if notf then
@@ -729,23 +722,13 @@ function loadVideoBackground(path)
 
 	videoPlayback.path = path
 	videoPlayback.diskEntry = nil
-	videoPlayback.cacheDir = cacheDir
-	videoPlayback.cacheFrames = (not cached and partial) and partial.frames or {}
+	videoPlayback.cacheDir = nil
+	videoPlayback.cacheFrames = nil
 	videoPlayback.cacheBytes = 0
-	for _,fr in ipairs(videoPlayback.cacheFrames) do
-		local sf=io.open(fr.path,"rb")
-		if sf then videoPlayback.cacheBytes=videoPlayback.cacheBytes+(sf:seek("end") or 0); sf:close() end
-	end
-	if partial and (partial.w~=width or partial.h~=height) then
-		-- A changed encode cannot safely reuse old frame data, even if its file size matches.
-		partial=nil
-		videoPlayback.cacheFrames={}
-		videoPlayback.cacheBytes=0
-	end
-	videoPlayback.cacheResumeSkip = videoPlayback.cacheFrames and #videoPlayback.cacheFrames or 0
+	videoPlayback.cacheResumeSkip = 0
 	videoPlayback.decodedFrameCount = 0
-	-- A completed cache must never switch the renderer to disk-frame playback.
-	videoPlayback.cacheFailed = cached ~= nil
+	-- Disable all synchronous per-frame disk writes; these were throttling decode.
+	videoPlayback.cacheFailed = true
 	videoPlayback.handle = handle
 	videoPlayback.width = width
 	videoPlayback.height = height
