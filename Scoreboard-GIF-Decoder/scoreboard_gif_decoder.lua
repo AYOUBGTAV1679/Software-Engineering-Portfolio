@@ -300,12 +300,14 @@ local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
 if ffiOk then
 	ffi.cdef[[
-		void *video_open(const char *path);
-		int   video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts);
+		void *video_async_open(const char *path);
+		int   video_async_status(void *handle);
+		int   video_async_width(void *handle);
+		int   video_async_height(void *handle);
+		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
+		int   video_async_finished(void *handle);
+		void  video_async_close(void *handle);
 		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
-		int   video_get_width(void *handle);
-		int   video_get_height(void *handle);
-		void  video_close(void *handle);
 	]]
 	videoLibOk, videoLib = pcall(ffi.load, "video_bridge.dll")
 end
@@ -315,7 +317,7 @@ local function isVideoPath(path)
 end
 
 local videoPlayback = {
-	path = nil, handle = nil, width = 0, height = 0,
+	path = nil, asyncHandle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
@@ -367,9 +369,12 @@ local function createVideoFrameTexture(bmp, bmpSize, frameSerial)
 	return nil, "ImGui could not create a video frame texture"
 end
 
-local function reopenVideoForLoop(now)
-	if not videoPlayback.loopPending or not videoPlayback.cache:isEmpty() then return false end
-	local reopened = videoLib.video_open(videoPlayback.path)
+local function restartAsyncVideo(now)
+	if videoPlayback.asyncHandle then
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+	end
+	local reopened = videoLib.video_async_open(videoPlayback.path)
 	if isNullVideoHandle(reopened) then
 		customImgLoadError = true
 		videoPlayback.nextFrameDue = now + 1
@@ -379,35 +384,60 @@ local function reopenVideoForLoop(now)
 		end
 		return false
 	end
-	local width = tonumber(videoLib.video_get_width(reopened))
-	local height = tonumber(videoLib.video_get_height(reopened))
-	if not validVideoDimensions(width, height) then
-		videoLib.video_close(reopened)
-		customImgLoadError = true
-		videoPlayback.nextFrameDue = now + 1
-		return false
-	end
-	videoPlayback.handle = reopened
-	videoPlayback.width, videoPlayback.height = width, height
+	videoPlayback.asyncHandle = reopened
+	videoPlayback.width, videoPlayback.height = 0, 0
+	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
+	videoPlayback.bmpCapacity = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.loopPending = false
 	return true
 end
 
--- Decode at most one frame per game tick into a bounded look-ahead queue.
--- Texture creation stays on the main MoonLoader thread; no ImGui calls are
--- made from a worker thread. The queue stores GPU textures, not large BMPs.
+local function prepareAsyncVideoBuffers()
+	if not videoPlayback.asyncHandle then return false end
+	local status = tonumber(videoLib.video_async_status(videoPlayback.asyncHandle))
+	if status == 0 then return false end
+	if status < 0 then
+		if not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then notf.addNotification("FFmpeg could not open or decode this MP4.", 7) end
+		end
+		return false
+	end
+	if videoPlayback.rgbaBuffer and videoPlayback.bmpBuffer then return true end
+
+	local width = tonumber(videoLib.video_async_width(videoPlayback.asyncHandle))
+	local height = tonumber(videoLib.video_async_height(videoPlayback.asyncHandle))
+	if not validVideoDimensions(width, height) then
+		if not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.", 6) end
+		end
+		return false
+	end
+	videoPlayback.width, videoPlayback.height = width, height
+	local rgbaBytes = width * height * 4
+	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
+	videoPlayback.bmpCapacity = 54 + rgbaBytes
+	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
+	videoPlayback.ptsBuffer = ffi.new("double[1]")
+	return true
+end
+
+-- FFmpeg demux/decode/scale now runs on the native worker. The game thread
+-- only polls a bounded RGBA queue, converts one ready frame and uploads its
+-- ImGui texture; all ImGui calls remain on MoonLoader's main thread.
 function advanceVideoPlayback()
 	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
-	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
 	local now = ScoreboardNowSeconds()
+	if not videoPlayback.asyncHandle then return end
+	if not prepareAsyncVideoBuffers() then return end
 
-	-- Keep a small look-ahead buffer full while the current frame is displayed.
-	if not videoPlayback.loopPending and not isNullVideoHandle(videoPlayback.handle)
-		and not videoPlayback.cache:isFull() then
+	if not videoPlayback.cache:isFull() then
 		local buf = videoPlayback.rgbaBuffer
 		local pts = videoPlayback.ptsBuffer
-		local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
+		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
+			videoPlayback.width * videoPlayback.height * 4, pts))
 		if result == 1 then
 			local currentPts = tonumber(pts[0])
 			local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
@@ -429,18 +459,12 @@ function advanceVideoPlayback()
 				videoPlayback.errorNotified = true
 				if notf then notf.addNotification("Could not convert a decoded video frame to BMP.", 6) end
 			end
-		elseif result == 0 then
-			local finishedHandle = videoPlayback.handle
-			videoPlayback.handle = nil
-			videoLib.video_close(finishedHandle)
-			videoPlayback.loopPending = true
 		elseif result < 0 and not videoPlayback.decodeErrorNotified then
 			videoPlayback.decodeErrorNotified = true
-			if notf then notf.addNotification("FFmpeg failed while decoding the next MP4 frame.", 7) end
+			if notf then notf.addNotification("The background video decoder reported an error.", 7) end
 		end
 	end
 
-	-- Present only after the queued frame's PTS-derived display interval.
 	if now >= videoPlayback.nextFrameDue and not videoPlayback.cache:isEmpty() then
 		local frame = videoPlayback.cache:pop()
 		if frame and frame.texture then
@@ -452,9 +476,10 @@ function advanceVideoPlayback()
 		end
 	end
 
-	-- Restart only after all already-decoded frames have been presented.
-	if videoPlayback.loopPending and videoPlayback.cache:isEmpty() then
-		reopenVideoForLoop(now)
+	-- The worker signals completion only after its bounded queue is drained.
+	if videoPlayback.asyncHandle and videoPlayback.cache:isEmpty()
+		and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
+		restartAsyncVideo(now)
 	end
 end
 
@@ -465,40 +490,28 @@ function loadVideoBackground(path)
 		end
 		return false
 	end
-
 	if not videoTextureApiOk then
 		if notf then notf.addNotification("Your ImGui build lacks a texture-from-memory and texture-from-file loader.", 6) end
 		return false
 	end
-	local handle = videoLib.video_open(path)
+
+	if videoPlayback.asyncHandle then
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+	end
+	local handle = videoLib.video_async_open(path)
 	if isNullVideoHandle(handle) then
 		customImgLoadError = true
-		if notf then
-			notf.addNotification("Could not open video file: " .. path, 6)
-		end
-		return false
-	end
-
-	local width = tonumber(videoLib.video_get_width(handle))
-	local height = tonumber(videoLib.video_get_height(handle))
-	if not validVideoDimensions(width, height) then
-		videoLib.video_close(handle)
-		customImgLoadError = true
-		if notf then
-			notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.", 6)
-		end
+		if notf then notf.addNotification("Could not start the background video decoder.", 6) end
 		return false
 	end
 
 	videoPlayback.cache:clear(releaseVideoTexture)
 	videoPlayback.path = path
-	videoPlayback.handle = handle
-	videoPlayback.width = width
-	videoPlayback.height = height
-	local rgbaBytes = width * height * 4
-	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
-	videoPlayback.bmpCapacity = 54 + rgbaBytes
-	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
+	videoPlayback.asyncHandle = handle
+	videoPlayback.width, videoPlayback.height = 0, 0
+	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
+	videoPlayback.bmpCapacity = 0
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
@@ -1587,6 +1600,15 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		if videoLibOk and videoPlayback.asyncHandle then
+			videoLib.video_async_close(videoPlayback.asyncHandle)
+			videoPlayback.asyncHandle = nil
+		end
+		videoPlayback.cache:clear(releaseVideoTexture)
+		if videoPlayback.texture then
+			releaseVideoTexture(videoPlayback.texture)
+			videoPlayback.texture = nil
+		end
 		if not doesDirectoryExist("moonloader\\config") then
 			createDirectory("moonloader\\config")
 		end
