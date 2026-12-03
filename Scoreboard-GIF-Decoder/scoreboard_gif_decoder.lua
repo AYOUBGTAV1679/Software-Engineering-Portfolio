@@ -369,7 +369,7 @@ local function videoReadCacheIndex(path, dir, fileName)
    local sf=io.open(fp,"rb"); local size,signature
    if sf then size=sf:seek("end"); signature=sf:read(2); sf:close() end
    if not delay or delay<=0 or not size or size<54 or signature~="BM" then return nil end
-   frames[i]={path=fp,delay=delay}
+   frames[i]={path=fp,delay=delay,texture=nil}
   end
   return {frames=frames,w=w,h=h,cacheDir=dir}
  end)
@@ -446,7 +446,7 @@ local function videoStartCacheWriter()
      end
      if ok then
       videoPlayback.cacheBytes=videoPlayback.cacheBytes+#item.data
-      videoPlayback.cacheFrames[item.index]={path=fp,delay=item.delay}
+      videoPlayback.cacheFrames[item.index]={path=fp,delay=item.delay,texture=nil}
       if item.index%10==0 then
        local journal={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
        if not videoSaveProgress(videoPlayback.path,journal) then
@@ -457,6 +457,9 @@ local function videoStartCacheWriter()
       videoPlayback.cacheFailed=true
      end
     end
+    -- Always yield while draining too; otherwise this coroutine can starve
+    -- MoonLoader's render/update scheduler when the queue is non-empty.
+    wait(0)
    elseif videoPlayback.cacheFinalizeRequested then
     if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
      local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
@@ -503,11 +506,12 @@ local function collectRetiredVideoTextures()
  end
  videoPlayback.retiredTextures=keep
 end
-local function replaceVideoTexture(tex)
+local function replaceVideoTexture(tex, keepOld)
  local old=videoPlayback.texture
  videoPlayback.texture=tex
  customBackground=tex
- retireVideoTexture(old)
+ -- Keep cached frame textures alive just like the GIF renderer does.
+ if not keepOld then retireVideoTexture(old) end
 end
 
 local function videoShowDiskFrame(index)
@@ -515,35 +519,16 @@ local function videoShowDiskFrame(index)
  if not entry or #entry.frames==0 then return false end
  local frame=entry.frames[index]; if not frame then return false end
 
- -- Cached BMPs are storage, not a reason to switch to the slow file-texture
- -- path for every frame. The original live player uploads BMP bytes through
- -- the memory API; keep that same path when replaying cached frames.
- local tex=nil
- if videoTextureMemoryApiOk and ffiOk and ffi then
-  local file=io.open(frame.path,"rb")
-  if file then
-   local size=file:seek("end")
-   if size and size>=54 then
-    file:seek("set",0)
-    local bytes=file:read("*a")
-    if bytes and #bytes==size then
-     local buffer=ffi.new("uint8_t[?]",size)
-     ffi.copy(buffer,bytes,size)
-     local ok,result=pcall(videoTextureMemoryApi,buffer,size)
-     if ok then tex=result end
-    end
-   end
-   file:close()
-  end
- end
-
- -- Compatibility fallback for ImGui builds that only expose file loading.
- if not tex and videoTextureFileApiOk then
+ -- Follow the proven GIF model: upload each cached BMP to a GPU texture once,
+ -- retain it on the frame record, and reuse it on every subsequent loop.
+ if not frame.texture then
+  if not videoTextureFileApiOk then return false end
   local ok,result=pcall(imgui.CreateTextureFromFile,frame.path)
-  if ok then tex=result end
+  if not ok or not result then return false end
+  frame.texture=result
  end
- if not tex then return false end
- replaceVideoTexture(tex)
+ local tex=frame.texture
+ replaceVideoTexture(tex,true)
  videoPlayback.diskIndex=index
  videoPlayback.nextFrameDue=ScoreboardNowSeconds()+frame.delay
  return true
