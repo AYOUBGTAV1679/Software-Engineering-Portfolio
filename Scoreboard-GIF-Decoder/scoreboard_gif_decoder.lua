@@ -342,6 +342,23 @@ local function releaseVideoTexture(texture)
 	end
 end
 
+local function releaseVideoDiskTextures()
+	local released = {}
+	if videoPlayback.diskFrames then
+		for _, frame in ipairs(videoPlayback.diskFrames) do
+			if frame.texture then
+				releaseVideoTexture(frame.texture)
+				released[frame.texture] = true
+				frame.texture = nil
+			end
+		end
+	end
+	if videoPlayback.texture and not released[videoPlayback.texture] then
+		releaseVideoTexture(videoPlayback.texture)
+	end
+	videoPlayback.texture = nil
+end
+
 -- Prefer the ImGui memory loader when the installed wrapper exposes it.
 -- The bridge already produced a complete BMP in FFI memory, so this avoids
 -- a disk write + file read for every frame. Older wrappers keep the BMP-file
@@ -549,21 +566,22 @@ local function showCachedVideoFrame(now)
 	if not frames or #frames == 0 or now < videoPlayback.nextFrameDue then return end
 	local frame = frames[videoPlayback.diskFrameIndex]
 	if not frame then return end
-	local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
-	if not ok or not texture then
-		if not videoPlayback.errorNotified then
-			videoPlayback.errorNotified = true
-			if notf then notf.addNotification("Could not load a cached MP4 frame texture.", 6) end
+	if not frame.texture then
+		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not texture then
+			if not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("Could not load a cached MP4 frame texture.", 6) end
+			end
+			return
 		end
-		return
+		frame.texture = texture
 	end
-	local oldTexture = videoPlayback.texture
-	videoPlayback.texture = texture
-	customBackground = texture
+	videoPlayback.texture = frame.texture
+	customBackground = frame.texture
 	videoPlayback.nextFrameDue = now + frame.delay
 	videoPlayback.diskFrameIndex = videoPlayback.diskFrameIndex + 1
 	if videoPlayback.diskFrameIndex > #frames then videoPlayback.diskFrameIndex = 1 end
-	if oldTexture then releaseVideoTexture(oldTexture) end
 end
 
 function advanceVideoPlayback()
@@ -643,8 +661,7 @@ function loadVideoBackground(path)
 		videoLib.video_async_close(videoPlayback.asyncHandle)
 		videoPlayback.asyncHandle = nil
 	end
-	if videoPlayback.texture then releaseVideoTexture(videoPlayback.texture) end
-	videoPlayback.texture = nil
+	releaseVideoDiskTextures()
 	local cached = startVideoDiskCache(path)
 	videoPlayback.path = path
 	videoPlayback.width, videoPlayback.height = 0, 0
