@@ -62,6 +62,16 @@ jobs:
           Copy-Item "Scoreboard-GIF-Decoder\gif_decoder_core.lua" "$package\moonloader\lib\"
           Copy-Item "Scoreboard-GIF-Decoder\video_timing.lua" "$package\moonloader\lib\"
           Copy-Item "Scoreboard-GIF-Decoder\video_frame_cache.lua" "$package\moonloader\lib\"
+          # Fail the build if any Lua module required by the packaged script is missing.
+          $requiredLua = @(
+            "$package\moonloader\scripts\scoreboard_gif_decoder.lua",
+            "$package\moonloader\lib\gif_decoder_core.lua",
+            "$package\moonloader\lib\video_timing.lua",
+            "$package\moonloader\lib\video_frame_cache.lua"
+          )
+          foreach ($file in $requiredLua) {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Package is missing required Lua file: $file" }
+          }
 
           @"
           SW Scoreboard Pro - Windows x86 package
