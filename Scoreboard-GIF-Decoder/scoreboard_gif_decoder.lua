@@ -576,6 +576,16 @@ end
 local function showCachedVideoFrame(now)
 	local frames = videoPlayback.diskFrames
 	if not frames or #frames == 0 or now < videoPlayback.nextFrameDue then return end
+	-- While the first cache is being built, play frames as soon as they are
+	-- written instead of keeping the background blank until the whole MP4 ends.
+	-- Do not wrap to frame 1 until the complete cache is finalized.
+	if videoPlayback.diskFrameIndex > #frames then
+		if videoPlayback.cacheReady then
+			videoPlayback.diskFrameIndex = 1
+		else
+			return
+		end
+	end
 	local frame = frames[videoPlayback.diskFrameIndex]
 	if not frame then return end
 	if not frame.texture then
@@ -601,10 +611,11 @@ function advanceVideoPlayback()
 	local now = ScoreboardNowSeconds()
 
 	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
-	if videoPlayback.cacheReady and videoPlayback.diskFrames then
+	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
 		showCachedVideoFrame(now)
-		return
 	end
+	-- Once the disk cache is complete, playback is entirely cache-backed.
+	if videoPlayback.cacheReady then return end
 	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
 
 	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
