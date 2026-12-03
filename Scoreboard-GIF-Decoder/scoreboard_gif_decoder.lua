@@ -304,6 +304,8 @@ if ffiOk then
 		int   video_async_status(void *handle);
 		int   video_async_width(void *handle);
 		int   video_async_height(void *handle);
+		double video_async_duration(void *handle);
+		double video_get_duration(const char *path);
 		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
 		int   video_async_finished(void *handle);
 		void  video_async_close(void *handle);
@@ -323,7 +325,7 @@ local videoPlayback = {
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
-	cacheLimitReached = false,
+	prebufferReady = false, prebufferSeconds = 8,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -490,7 +492,7 @@ local function getFileSize(path)
 	return size
 end
 
-local function loadVideoDiskManifest(path, dir)
+local function loadVideoDiskManifest(path, dir, expectedDuration)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
 	local ok, entry = pcall(function()
@@ -504,11 +506,9 @@ local function loadVideoDiskManifest(path, dir)
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
 			local framePath = dir .. "frame" .. i .. ".bmp"
-			-- Preserve real variable-frame-rate timing. Only reject clearly
-			-- corrupt or implausibly long manifest values; do not force every
-			-- legitimate frame interval below an arbitrary 250 ms ceiling.
 			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
+			if size < 54 then return nil end
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
 		end
@@ -517,6 +517,16 @@ local function loadVideoDiskManifest(path, dir)
 	f:close()
 	if not ok or not entry then return nil end
 	for _, frame in ipairs(entry.frames) do entry.totalDuration = entry.totalDuration + frame.delay end
+
+	-- Old manifests only recorded source size. A partial cache can therefore
+	-- look valid even when it contains (for example) 14 seconds of a longer MP4.
+	-- Compare its accumulated frame time with FFmpeg's current source duration.
+	if expectedDuration and expectedDuration > 0 then
+		local tolerance = math.max(0.75, expectedDuration * 0.02)
+		if entry.totalDuration + tolerance < expectedDuration then
+			return nil
+		end
+	end
 	return entry
 end
 
@@ -555,13 +565,17 @@ local function startVideoDiskCache(path)
 	gifEnsureDir("moonloader\\resource\\SW-Scoreboard-Pro")
 	gifEnsureDir(videoDiskCacheRoot)
 	gifEnsureDir(dir)
-	local cached = loadVideoDiskManifest(path, dir)
+	-- Read duration from the actual MP4 before trusting a legacy cache.
+	-- The native helper opens metadata only and immediately releases its handle.
+	local sourceDuration = tonumber(videoLib.video_get_duration(path)) or 0
+	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
 		videoPlayback.width, videoPlayback.height = cached.width, cached.height
 		videoPlayback.diskFrameIndex = 1
 		videoPlayback.cacheBuilding = false
 		videoPlayback.cacheReady = true
+		videoPlayback.prebufferReady = true
 		videoPlayback.nextFrameDue = 0
 		return true
 	end
@@ -572,7 +586,6 @@ local function startVideoDiskCache(path)
 	videoPlayback.cacheBuilding = true
 	videoPlayback.cacheReady = false
 	videoPlayback.cacheBytes = 0
-	videoPlayback.cacheLimitReached = false
 	videoPlayback.cacheSourceSize = getFileSize(path) or 0
 	return false
 end
@@ -597,7 +610,7 @@ local function showCachedVideoFrame(now)
 	-- written instead of keeping the background blank until the whole MP4 ends.
 	-- Do not wrap to frame 1 until the complete cache is finalized.
 	if videoPlayback.diskFrameIndex > #frames then
-		if videoPlayback.cacheReady or videoPlayback.cacheLimitReached then
+		if videoPlayback.cacheReady then
 			videoPlayback.diskFrameIndex = 1
 		else
 			return
@@ -631,52 +644,85 @@ local function showCachedVideoFrame(now)
 	end
 end
 
+
+-- Keep the first frame visible while a time-based, disk-backed prebuffer is
+-- assembled. The full clip is still written to persistent storage; only the
+-- small native decode queue stays in RAM.
+local function showVideoPrebufferFrame()
+	local frame = videoPlayback.diskFrames and videoPlayback.diskFrames[1]
+	if not frame then return end
+	if not frame.texture then
+		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not texture then return end
+		frame.texture = texture
+	end
+	videoPlayback.texture = frame.texture
+	customBackground = frame.texture
+end
+
+local function videoDiskBufferSeconds()
+	local total = 0
+	for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+		total = total + (tonumber(frame.delay) or (1 / 30))
+		if total >= videoPlayback.prebufferSeconds then return total end
+	end
+	return total
+end
+
 function advanceVideoPlayback()
 	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
 
-	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
+	-- Wait for about eight seconds of decoded media before starting first play.
+	-- The prebuffer is disk-backed (not a huge multi-second RAM allocation).
+	-- Short clips start as soon as EOF finalizes their complete cache.
 	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
-		showCachedVideoFrame(now)
+		if not videoPlayback.prebufferReady then
+			if videoPlayback.cacheReady or videoDiskBufferSeconds() >= videoPlayback.prebufferSeconds then
+				videoPlayback.prebufferReady = true
+				videoPlayback.nextFrameDue = 0
+			else
+				showVideoPrebufferFrame()
+			end
+		end
+		if videoPlayback.prebufferReady then showCachedVideoFrame(now) end
 	end
 	-- Once the disk cache is complete, playback is entirely cache-backed.
 	if videoPlayback.cacheReady then return end
 	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
 
 	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
-	-- Once the disk limit is reached, discard decoded frames in batches. The
-	-- previous one-frame-per-render drain kept converting every discarded
-	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
-	local maxPolls = videoPlayback.cacheLimitReached and 24 or 1
+	-- Drain a bounded batch each render callback. This avoids the old one-frame
+	-- bottleneck without allocating seconds of full-resolution frames in RAM.
+	local maxPolls = 8
 	for pollIndex = 1, maxPolls do
 		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
 			videoPlayback.width * videoPlayback.height * 4, pts))
 		if result == 1 then
-			if not videoPlayback.cacheLimitReached then
-				local currentPts = tonumber(pts[0])
-				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
-					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
-				end
-				videoPlayback.lastPts = validPts and currentPts or nil
-				local bmp = videoPlayback.bmpBuffer
-				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-				if bmpSize <= 0 then
-					videoPlayback.decodeErrorNotified = true
+			local currentPts = tonumber(pts[0])
+			local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+			if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+				-- The PTS delta belongs to the preceding frame, not both frames.
+				videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
+			end
+			videoPlayback.lastPts = validPts and currentPts or nil
+			local newFrameDelay = 1 / 30
+			local bmp = videoPlayback.bmpBuffer
+			local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+			if bmpSize <= 0 then
+				videoPlayback.decodeErrorNotified = true
+			else
+				-- Keep every source-resolution frame in the persistent disk cache.
+				local index = #videoPlayback.diskFrames + 1
+				if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
+					videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
+					table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = newFrameDelay})
 				else
-					-- Keep every source-resolution frame. The cache is temporary and
-					-- is removed when the script/game exits (or at next startup after a crash).
-					local index = #videoPlayback.diskFrames + 1
-					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
-						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
-					else
-						videoPlayback.decodeErrorNotified = true
-						videoPlayback.cacheBuilding = false
-						videoPlayback.cacheReady = false
-						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
-					end
+					videoPlayback.decodeErrorNotified = true
+					videoPlayback.cacheBuilding = false
+					videoPlayback.cacheReady = false
+					if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
 				end
 			end
 		elseif result == 0 then
@@ -690,18 +736,45 @@ function advanceVideoPlayback()
 		end
 	end
 
-	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
-		-- The native function returns true only after EOF and after every
-		-- decoded frame in its queue has been consumed.
-		videoLib.video_async_close(videoPlayback.asyncHandle)
-		videoPlayback.asyncHandle = nil
-		videoPlayback.eofReached = true
-		if videoPlayback.cacheBuilding then
-			if finishVideoDiskCache() then
+	if videoPlayback.asyncHandle then
+		local finishState = tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle))
+		if finishState == 1 or finishState == -1 then
+			-- A decoder error is NOT EOF. Never publish a partial cache as a
+			-- complete clip: that was the cause of short videos looping early.
+			local failed = finishState == -1
+			local expectedDuration = tonumber(videoLib.video_async_duration(videoPlayback.asyncHandle)) or 0
+			local cachedDuration = videoDiskBufferSeconds()
+			videoLib.video_async_close(videoPlayback.asyncHandle)
+			videoPlayback.asyncHandle = nil
+			videoPlayback.eofReached = not failed
+			local durationTolerance = math.max(0.75, expectedDuration * 0.02)
+			local durationComplete = expectedDuration <= 0
+				or cachedDuration + durationTolerance >= expectedDuration
+			if videoPlayback.cacheBuilding and not failed and durationComplete
+				and finishVideoDiskCache() then
+				videoPlayback.prebufferReady = true
 				showCachedVideoFrame(now)
-			elseif not videoPlayback.errorNotified then
-				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("MP4 frame cache could not be finalized.", 7) end
+			else
+				-- This also cleans up after a frame-write failure, not only
+				-- after FFmpeg reports a decode error. No partial manifest survives.
+				videoPlayback.cacheBuilding = false
+				videoPlayback.cacheReady = false
+				os.remove(videoManifestPath(videoPlayback.diskCacheDir))
+				for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+					if frame.texture then releaseVideoTexture(frame.texture) end
+					os.remove(frame.path)
+				end
+				videoPlayback.diskFrames = {}
+				videoPlayback.diskFrameIndex = 1
+				videoPlayback.prebufferReady = false
+				customBackground = nil
+				if not videoPlayback.errorNotified then
+					videoPlayback.errorNotified = true
+					local reason = failed and "FFmpeg decoder error"
+						or (not durationComplete and "decoded duration shorter than the MP4 duration")
+						or "MP4 frame cache could not be written or finalized"
+					if notf then notf.addNotification("MP4 cache rejected: " .. reason .. ". Partial frames were discarded.", 8) end
+				end
 			end
 		end
 	end
@@ -730,7 +803,7 @@ function loadVideoBackground(path)
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
-	videoPlayback.cacheLimitReached = false
+	videoPlayback.prebufferReady = false
 	videoPlayback.limitNotified = false
 	videoPlayback.eofReached = false
 	videoPlayback.eofNotified = false
@@ -750,7 +823,7 @@ function loadVideoBackground(path)
 		return false
 	end
 	videoPlayback.asyncHandle = handle
-	if notf then notf.addNotification("Preparing MP4 frame cache in the background. First playback starts after caching.", 6) end
+	if notf then notf.addNotification("Preparing an 8-second MP4 prebuffer. Playback starts when the buffer is ready.", 6) end
 	return true
 end
 
