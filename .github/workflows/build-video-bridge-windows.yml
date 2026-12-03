@@ -32,6 +32,8 @@ jobs:
 
       - name: Install FFmpeg (x86)
         shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
         run: |
           $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg-src"
           if (!(Test-Path "$vcpkg\vcpkg.exe")) {
