@@ -47,8 +47,10 @@ typedef struct {
     AVFrame *rgba_frame;
     AVPacket *packet;
     int video_stream_index;
-    int width;
+    int width;              /* output dimensions sent to Lua/ImGui */
     int height;
+    int source_width;       /* coded dimensions from the input stream */
+    int source_height;
     uint8_t *rgba_buffer;
     int rgba_buffer_size;
     int input_eof;
@@ -112,13 +114,27 @@ API void *video_open(const char *path) {
         return NULL;
     }
 
-    v->width = v->codec_ctx->width;
-    v->height = v->codec_ctx->height;
-    if (v->width <= 0 || v->height <= 0
-        || (int64_t)v->width * (int64_t)v->height > VIDEO_MAX_PIXELS) {
+    v->source_width = v->codec_ctx->width;
+    v->source_height = v->codec_ctx->height;
+    if (v->source_width <= 0 || v->source_height <= 0
+        || (int64_t)v->source_width * (int64_t)v->source_height > VIDEO_MAX_PIXELS) {
         video_release(v);
         return NULL;
     }
+
+    /* Scoreboard backgrounds are displayed in a small UI area. Cap decoded
+       output at 640x360 (preserving aspect ratio) to cut conversion, disk I/O,
+       and texture-upload bandwidth by up to 4x for 720p input. */
+    double scale = 1.0;
+    if (v->source_width > 640 || v->source_height > 360) {
+        double sx = 640.0 / (double)v->source_width;
+        double sy = 360.0 / (double)v->source_height;
+        scale = sx < sy ? sx : sy;
+    }
+    v->width = (int)(v->source_width * scale + 0.5);
+    v->height = (int)(v->source_height * scale + 0.5);
+    if (v->width < 1) v->width = 1;
+    if (v->height < 1) v->height = 1;
 
     v->frame = av_frame_alloc();
     v->rgba_frame = av_frame_alloc();
@@ -165,20 +181,21 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
         int receive_ret = avcodec_receive_frame(v->codec_ctx, v->frame);
 
         if (receive_ret == 0) {
-            if (v->frame->width != v->width || v->frame->height != v->height) {
+            if (v->frame->width != v->source_width
+                || v->frame->height != v->source_height) {
                 av_frame_unref(v->frame);
                 return -1;
             }
 
             v->sws_ctx = sws_getCachedContext(
                 v->sws_ctx,
-                v->frame->width,
-                v->frame->height,
+                v->source_width,
+                v->source_height,
                 (enum AVPixelFormat)v->frame->format,
                 v->width,
                 v->height,
                 AV_PIX_FMT_RGBA,
-                SWS_BILINEAR,
+                SWS_FAST_BILINEAR,
                 NULL,
                 NULL,
                 NULL
@@ -193,7 +210,7 @@ API int video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts) {
                 (const uint8_t *const *)v->frame->data,
                 v->frame->linesize,
                 0,
-                v->height,
+                v->source_height,
                 v->rgba_frame->data,
                 v->rgba_frame->linesize
             );
