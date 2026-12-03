@@ -730,7 +730,7 @@ function loadVideoBackground(path)
 	videoPlayback.path = path
 	videoPlayback.diskEntry = nil
 	videoPlayback.cacheDir = cacheDir
-	videoPlayback.cacheFrames = (not cached and partial) and partial.frames or nil
+	videoPlayback.cacheFrames = (not cached and partial) and partial.frames or {}
 	videoPlayback.cacheBytes = 0
 	for _,fr in ipairs(videoPlayback.cacheFrames) do
 		local sf=io.open(fr.path,"rb")
