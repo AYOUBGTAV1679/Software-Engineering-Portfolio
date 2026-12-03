@@ -61,6 +61,7 @@ jobs:
           Copy-Item "Scoreboard-GIF-Decoder\scoreboard_gif_decoder.lua" "$package\moonloader\scripts\"
           Copy-Item "Scoreboard-GIF-Decoder\gif_decoder_core.lua" "$package\moonloader\lib\"
           Copy-Item "Scoreboard-GIF-Decoder\video_timing.lua" "$package\moonloader\lib\"
+          Copy-Item "Scoreboard-GIF-Decoder\video_frame_cache.lua" "$package\moonloader\lib\"
 
           @"
           SW Scoreboard Pro - Windows x86 package
