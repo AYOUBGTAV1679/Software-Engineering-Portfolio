@@ -701,9 +701,9 @@ end
 function loadCustomBackground()
 	-- Release the previous native decoder and video texture when switching
 	-- backgrounds; otherwise every video selection can leak GPU memory.
-	if videoPlayback.handle and videoLibOk then
-		pcall(videoLib.video_close, videoPlayback.handle)
-		videoPlayback.handle = nil
+	if videoPlayback.asyncHandle and videoLibOk then
+		pcall(videoLib.video_async_close, videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
 	end
 	videoPlayback.cache:clear(releaseVideoTexture)
 	if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
