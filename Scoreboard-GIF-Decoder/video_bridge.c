@@ -170,7 +170,7 @@ API void *video_open(const char *path) {
 
 API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
     VideoHandle *v = (VideoHandle *)handle;
-    if (!v || !out_rgba) return -1;
+    if (!v || !out_bgra) return -1;
 
     for (;;) {
         int receive_ret = avcodec_receive_frame(v->codec_ctx, v->frame);
@@ -214,7 +214,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
                 return -1;
             }
 
-            memcpy(out_rgba, v->rgba_buffer, (size_t)v->rgba_buffer_size);
+            memcpy(out_bgra, v->rgba_buffer, (size_t)v->rgba_buffer_size);
 
             if (out_pts) {
                 AVStream *stream = v->fmt_ctx->streams[v->video_stream_index];
