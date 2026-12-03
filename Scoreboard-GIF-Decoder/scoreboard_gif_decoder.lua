@@ -460,7 +460,12 @@ local function videoStartCacheWriter()
    elseif videoPlayback.cacheFinalizeRequested then
     if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
      local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
-     if not videoSaveDiskManifest(videoPlayback.path,entry) then
+     if videoSaveDiskManifest(videoPlayback.path,entry) then
+      -- Switch to the completed cache on the next render tick. The texture
+      -- upload itself stays in advanceVideoPlayback's render path.
+      videoPlayback.diskEntry=entry
+      videoPlayback.diskIndex=0
+     else
       videoPlayback.cacheFailed=true
      end
     end
@@ -560,6 +565,10 @@ function advanceVideoPlayback()
 	videoPlayback.frameSerial=videoPlayback.frameSerial+1
 	collectRetiredVideoTextures()
 	if videoPlayback.diskEntry then
+		if videoPlayback.handle and not isNullVideoHandle(videoPlayback.handle) then
+			videoLib.video_close(videoPlayback.handle)
+			videoPlayback.handle=nil
+		end
 		if videoPlayback.path ~= allset.set.customImgPath then return end
 		local now=ScoreboardNowSeconds()
 		if now>=videoPlayback.nextFrameDue then
