@@ -54,4 +54,16 @@ check("missing and non-finite timestamps are rejected", function()
 	assert(not infiniteValid)
 end)
 
+check("frame pacing does not accumulate decode/upload time", function()
+	near(VideoTiming.next_due(10.0, 10.01, 0.04), 10.04)
+end)
+
+check("late renderer resynchronizes instead of building a frame backlog", function()
+	near(VideoTiming.next_due(1.0, 2.0, 0.04), 2.04)
+end)
+
+check("first scheduled frame starts from current clock", function()
+	near(VideoTiming.next_due(nil, 5.0, 0.05), 5.05)
+end)
+
 print(string.format("Video timing regression suite: %d checks passed", passed))
