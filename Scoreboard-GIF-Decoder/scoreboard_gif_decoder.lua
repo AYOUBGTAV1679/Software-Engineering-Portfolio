@@ -478,14 +478,10 @@ local function removeVideoCacheTree(dir)
 end
 
 local function cleanupTemporaryVideoCache()
-	-- Remove the persistent MP4 frame cache, including leftovers after a crash.
-	local ok, exists = pcall(doesDirectoryExist, videoDiskCacheRoot)
-	if ok and exists then
-		pcall(removeVideoCacheTree, videoDiskCacheRoot)
-	end
-
-	-- Older ImGui wrappers use a small set of temporary BMP files as a
-	-- texture-loading fallback. Reclaim those too after normal/forced exits.
+	-- MP4 frame directories are reusable caches, not disposable temp files.
+	-- Never recursively delete them while the background loader/decoder may
+	-- still be reading or writing frames. Only remove the legacy fallback
+	-- scratch files, which are not used by the active disk-cache playback path.
 	for slot = 1, 4 do
 		pcall(os.remove, videoFramePrefix .. tostring(slot) .. ".bmp")
 	end
@@ -528,9 +524,10 @@ local function loadVideoDiskManifest(path, dir)
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
 			local framePath = dir .. "frame" .. i .. ".bmp"
-			-- Reject manifests created by older builds that allowed multi-second
-			-- PTS gaps. Otherwise a stale cache bypasses the corrected timing code.
-			if not delay or delay <= 0 or delay > 0.25 or not doesFileExist(framePath) then return nil end
+			-- Preserve real variable-frame-rate timing. Only reject clearly
+			-- corrupt or implausibly long manifest values; do not force every
+			-- legitimate frame interval below an arbitrary 250 ms ceiling.
+			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
@@ -631,9 +628,13 @@ local function showCachedVideoFrame(now)
 	if not frame.texture then
 		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
 		if not ok or not texture then
+			-- Avoid retrying a failed disk/texture load every render tick.
+			-- Keep the current frame selected and retry at a bounded interval;
+			-- this prevents a tight I/O loop from dragging down the game.
+			videoPlayback.nextFrameDue = now + 0.5
 			if not videoPlayback.errorNotified then
 				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("Could not load a cached MP4 frame texture.", 6) end
+				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
 			end
 			return
 		end
@@ -731,8 +732,8 @@ function loadVideoBackground(path)
 		if notf then notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6) end
 		return false
 	end
-	if not videoTextureApiOk or type(imgui.CreateTextureFromFile) ~= "function" then
-		if notf then notf.addNotification("Your ImGui build lacks the file texture loader required by the MP4 cache.", 6) end
+	if type(imgui.CreateTextureFromFile) ~= "function" then
+		if notf then notf.addNotification("Your ImGui build lacks the file texture loader required by the MP4 frame cache.", 6) end
 		return false
 	end
 	if videoPlayback.asyncHandle then
@@ -1158,9 +1159,9 @@ end
 function main()
 	if not isSampfuncsLoaded() or not isSampLoaded() then return end
 	while not isSampAvailable() do wait(0) end
-	-- Run cleanup only after MoonLoader/SA-MP is fully available.
-	-- This also reclaims leftovers from a previous forced game close.
-	pcall(cleanupTemporaryVideoCache)
+	-- Keep reusable MP4 frame caches intact. Cleaning the cache tree here
+	-- races the asynchronous loadCustomBackground thread and can delete frames
+	-- while they are being written or read. Legacy scratch files are harmless.
 
 	local h, n = findFirstFile('moonloader\\resource\\SW-Scoreboard-Pro\\*')
 	local i = 1
