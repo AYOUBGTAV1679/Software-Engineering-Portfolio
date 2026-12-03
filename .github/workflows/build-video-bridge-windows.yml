@@ -33,6 +33,8 @@ jobs:
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
         run: |
+          $cache = Join-Path $env:RUNNER_TEMP "vcpkg-binary-cache"
+          New-Item -ItemType Directory -Force $cache | Out-Null
           $vcpkg = Join-Path $env:RUNNER_TEMP "vcpkg-src"
           if (!(Test-Path "$vcpkg\vcpkg.exe")) {
             git clone --depth 1 https://github.com/microsoft/vcpkg $vcpkg
