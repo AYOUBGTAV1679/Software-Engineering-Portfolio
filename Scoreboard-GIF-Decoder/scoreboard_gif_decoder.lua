@@ -388,19 +388,38 @@ function advanceVideoPlayback()
 				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
 			if bmpSize > 0 then
 				videoPlayback.frameSerial = videoPlayback.frameSerial + 1
-				local framePath = videoFramePrefix .. tostring(videoPlayback.frameSerial) .. ".bmp"
+				-- Recycle a small set of temporary BMP names instead of generating
+				-- an ever-growing sequence of unique files during long playback.
+				local slot = ((videoPlayback.frameSerial - 1) % videoPlayback.cache.capacity) + 1
+				local framePath = videoFramePrefix .. tostring(slot) .. ".bmp"
 				local frameFile = io.open(framePath, "wb")
 				if frameFile then
-					frameFile:write(ffi.string(bmp, bmpSize))
-					frameFile:close()
-					local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
-					os.remove(framePath)
-					if ok and texture then
-						local queued = videoPlayback.cache:push({texture = texture, pts = currentPts, delay = frameDelay})
-						if not queued then releaseVideoTexture(texture) end
-					elseif not videoPlayback.errorNotified then
+					local writeOk = pcall(function()
+						frameFile:write(ffi.string(bmp, bmpSize))
+						frameFile:flush()
+					end)
+					local closeOk = pcall(function() frameFile:close() end)
+					if writeOk and closeOk then
+						local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
+						os.remove(framePath)
+						if ok and texture then
+							local queued = videoPlayback.cache:push({texture = texture, pts = currentPts, delay = frameDelay})
+							if not queued then releaseVideoTexture(texture) end
+						elseif not videoPlayback.errorNotified then
+							videoPlayback.errorNotified = true
+							if notf then notf.addNotification("ImGui could not create a cached video frame texture.", 6) end
+						end
+					else
+						os.remove(framePath)
+						if not videoPlayback.errorNotified then
+							videoPlayback.errorNotified = true
+							if notf then notf.addNotification("Could not write a temporary video frame.", 6) end
+						end
+					end
+				else
+					if not videoPlayback.errorNotified then
 						videoPlayback.errorNotified = true
-						if notf then notf.addNotification("ImGui could not create a cached video frame texture.", 6) end
+						if notf then notf.addNotification("Could not create a temporary video frame file.", 6) end
 					end
 				end
 			elseif not videoPlayback.errorNotified then
