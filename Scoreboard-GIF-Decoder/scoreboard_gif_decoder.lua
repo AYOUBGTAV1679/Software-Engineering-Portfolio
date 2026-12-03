@@ -514,20 +514,25 @@ local function replaceVideoTexture(tex, keepOld)
  if not keepOld then retireVideoTexture(old) end
 end
 
+-- Shared GIF/MP4 cached-frame texture loader. A frame is uploaded once,
+-- its texture is retained on the frame record, and every later loop reuses it.
+-- Both formats now pass through the exact same texture creation path.
+local function getCachedFrameTexture(frame)
+ if not frame then return nil end
+ if frame.texture then return frame.texture end
+ if not videoTextureFileApiOk then return nil end
+ local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
+ if not ok or not texture then return nil end
+ frame.texture = texture
+ return texture
+end
+
 local function videoShowDiskFrame(index)
  local entry=videoPlayback.diskEntry
  if not entry or #entry.frames==0 then return false end
  local frame=entry.frames[index]; if not frame then return false end
-
- -- Follow the proven GIF model: upload each cached BMP to a GPU texture once,
- -- retain it on the frame record, and reuse it on every subsequent loop.
- if not frame.texture then
-  if not videoTextureFileApiOk then return false end
-  local ok,result=pcall(imgui.CreateTextureFromFile,frame.path)
-  if not ok or not result then return false end
-  frame.texture=result
- end
- local tex=frame.texture
+ local tex=getCachedFrameTexture(frame)
+ if not tex then return false end
  replaceVideoTexture(tex,true)
  videoPlayback.diskIndex=index
  videoPlayback.nextFrameDue=ScoreboardNowSeconds()+frame.delay
@@ -971,10 +976,7 @@ function advanceGifPlayback()
 		end
 		gifPlayback.frameStart = ScoreboardNowSeconds()
 		local newFrame = entry.frames[gifPlayback.frameIndex]
-		if not newFrame.texture then
-			newFrame.texture = imgui.CreateTextureFromFile(newFrame.path)
-		end
-		customBackground = newFrame.texture
+		customBackground = getCachedFrameTexture(newFrame)
 	end
 end
 
@@ -1017,10 +1019,7 @@ function loadCustomBackground()
 					gifPlayback.path = allset.set.customImgPath
 					gifPlayback.frameIndex = 1
 					gifPlayback.frameStart = ScoreboardNowSeconds()
-					if not entry.frames[1].texture then
-						entry.frames[1].texture = imgui.CreateTextureFromFile(entry.frames[1].path)
-					end
-					customBackground = entry.frames[1].texture
+					customBackground = getCachedFrameTexture(entry.frames[1])
 				end
 			elseif isVideoPath(allset.set.customImgPath) then
 				loadVideoBackground(allset.set.customImgPath)
