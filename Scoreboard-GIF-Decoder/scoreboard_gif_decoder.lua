@@ -376,15 +376,42 @@ local function videoSaveDiskManifest(path, entry)
  os.remove(entry.cacheDir.."manifest.txt")
  return os.rename(entry.cacheDir.."manifest.tmp",entry.cacheDir.."manifest.txt") ~= nil
 end
+-- Defer destruction: ImGui draw lists/ModLoader render hooks may still reference
+-- the previous D3D texture during the current RenderScene cycle.
+videoPlayback.retiredTextures = videoPlayback.retiredTextures or {}
+videoPlayback.frameSerial = videoPlayback.frameSerial or 0
+local function retireVideoTexture(texture)
+ if texture then
+  videoPlayback.retiredTextures[#videoPlayback.retiredTextures+1] = {
+   texture=texture, releaseAfter=videoPlayback.frameSerial+8
+  }
+ end
+end
+local function collectRetiredVideoTextures()
+ local keep={}
+ for _, item in ipairs(videoPlayback.retiredTextures) do
+  if item.releaseAfter <= videoPlayback.frameSerial then
+   if type(imgui.ReleaseTexture)=="function" then pcall(imgui.ReleaseTexture,item.texture) end
+  else
+   keep[#keep+1]=item
+  end
+ end
+ videoPlayback.retiredTextures=keep
+end
+local function replaceVideoTexture(tex)
+ local old=videoPlayback.texture
+ videoPlayback.texture=tex
+ customBackground=tex
+ retireVideoTexture(old)
+end
+
 local function videoShowDiskFrame(index)
  local entry=videoPlayback.diskEntry
  if not entry or #entry.frames==0 then return false end
  local frame=entry.frames[index]; if not frame then return false end
  local ok, tex=pcall(imgui.CreateTextureFromFile,frame.path)
  if not ok or not tex then return false end
- local old=videoPlayback.texture
- videoPlayback.texture=tex; customBackground=tex
- if old and type(imgui.ReleaseTexture)=="function" then pcall(imgui.ReleaseTexture,old) end
+ replaceVideoTexture(tex)
  videoPlayback.diskIndex=index
  videoPlayback.nextFrameDue=ScoreboardNowSeconds()+frame.delay
  return true
@@ -403,6 +430,8 @@ end
 -- Presentation-timestamp deltas drive frame pacing when available; 30fps is
 -- used only when timestamps are absent, repeated, or implausibly far apart.
 function advanceVideoPlayback()
+	videoPlayback.frameSerial=videoPlayback.frameSerial+1
+	collectRetiredVideoTextures()
 	if videoPlayback.diskEntry then
 		if videoPlayback.path ~= allset.set.customImgPath then return end
 		local now=ScoreboardNowSeconds()
@@ -563,12 +592,7 @@ function advanceVideoPlayback()
 		end
 	end
 	if ok and tex then
-		local oldTexture = videoPlayback.texture
-		videoPlayback.texture = tex
-		customBackground = tex
-		if oldTexture and type(imgui.ReleaseTexture) == "function" then
-			pcall(imgui.ReleaseTexture, oldTexture)
-		end
+		replaceVideoTexture(tex)
 	else
 		videoPlayback.nextFrameDue = now + 0.25
 		if not videoPlayback.errorNotified and notf then
