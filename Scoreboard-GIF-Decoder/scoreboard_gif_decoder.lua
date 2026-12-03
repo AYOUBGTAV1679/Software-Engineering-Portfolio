@@ -301,6 +301,7 @@ if ffiOk then
 	ffi.cdef[[
 		void *video_open(const char *path);
 		int   video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts);
+		int   video_rewind(void *handle);
 		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
 		int   video_get_width(void *handle);
 		int   video_get_height(void *handle);
@@ -599,7 +600,16 @@ function advanceVideoPlayback()
 			videoPlayback.cacheFinalizeRequested=true
 			videoPlayback.cacheRecording=false
 		end
-		-- End of stream: close before reopening and validate the new handle.
+		-- Rewind the existing FFmpeg contexts first. This avoids reopening the
+		-- file and rebuilding the decoder at every loop boundary. Fall back to
+		-- the original reopen path for formats that cannot seek.
+		local rewindOk, rewindResult = pcall(videoLib.video_rewind, videoPlayback.handle)
+		if rewindOk and tonumber(rewindResult) == 1 then
+			videoPlayback.lastPts = nil
+			videoPlayback.nextFrameDue = now
+			return
+		end
+		-- End of stream fallback: close before reopening and validate the new handle.
 		local finishedHandle = videoPlayback.handle
 		videoPlayback.handle = nil
 		videoLib.video_close(finishedHandle)
