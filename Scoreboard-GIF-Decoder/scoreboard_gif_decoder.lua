@@ -873,10 +873,7 @@ function loadCustomBackground()
 		videoPlayback.asyncHandle = nil
 	end
 	videoPlayback.cache:clear(releaseVideoTexture)
-	if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
-		pcall(imgui.ReleaseTexture, videoPlayback.texture)
-	end
-	videoPlayback.texture = nil
+	releaseVideoDiskTextures()
 	videoPlayback.width = 0
 	videoPlayback.height = 0
 	videoPlayback.rgbaBuffer = nil
