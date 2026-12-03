@@ -491,17 +491,10 @@ local function getFileSize(path)
 	return size
 end
 
--- Bump this whenever cache timing/completion semantics change. Older manifests
--- may describe an incomplete clip (for example, a 20-second source cached to
--- only 14 seconds by an earlier decoder). Never reuse those partial caches.
-local VIDEO_CACHE_FORMAT = "SW_SCOREBOARD_VIDEO_CACHE_V3"
-
 local function loadVideoDiskManifest(path, dir)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
 	local ok, entry = pcall(function()
-		local format = f:read("*l")
-		if format ~= VIDEO_CACHE_FORMAT then return nil end
 		local sourceSize = tonumber(f:read("*l"))
 		local width = tonumber(f:read("*l"))
 		local height = tonumber(f:read("*l"))
@@ -533,7 +526,6 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	local f = io.open(tmpPath, "w")
 	if not f then return false end
 	local ok = pcall(function()
-		f:write(VIDEO_CACHE_FORMAT, "\n")
 		f:write(tostring(getFileSize(path) or 0), "\n")
 		f:write(tostring(width), "\n")
 		f:write(tostring(height), "\n")
