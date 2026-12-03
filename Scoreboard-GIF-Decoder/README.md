@@ -22,6 +22,7 @@ The Lua decoder handles:
 - Frame transparency, composition, and disposal handling.
 - Frame timing and playback independent of the host's render callback rate, using elapsed host time rather than Lua's process-CPU clock.
 - An on-disk cache of decoded frames and a manifest so repeat loads can reuse prior work.
+- MP4 frames are cached as full-resolution BMP files without an artificial cache-size cap; the cache is removed when the game exits normally and retained across script reloads.
 
 This pipeline performs the parsing and decompression itself instead of delegating GIF decoding to a system image library.
 
