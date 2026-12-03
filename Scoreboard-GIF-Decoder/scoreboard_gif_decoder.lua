@@ -453,7 +453,35 @@ end
 -- decoded frames are written as BMP files, then a GIF-compatible manifest
 -- (source size, dimensions, frame count, per-frame delays) makes the cache reusable.
 local videoDiskCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
-local VIDEO_DISK_CACHE_LIMIT = 512 * 1024 * 1024
+-- Video frames are temporary session data; no artificial disk-cache size cap.
+
+-- Remove temporary MP4 cache files. Called on normal termination and at
+-- next launch, so stale files from a forced game close are also reclaimed.
+local function removeVideoCacheTree(dir)
+	local ok, handle, name = pcall(findFirstFile, dir .. "*")
+	if not ok or not handle then return end
+	while name do
+		if name ~= "." and name ~= ".." then
+			local path = dir .. name
+			if doesDirectoryExist(path) then
+				removeVideoCacheTree(path .. "\\")
+				pcall(removeDirectory, path)
+			else
+				pcall(os.remove, path)
+			end
+		end
+		local nextOk, nextName = pcall(findNextFile, handle)
+		if not nextOk then break end
+		name = nextName
+	end
+	pcall(findClose, handle)
+end
+
+local function cleanupTemporaryVideoCache()
+	if doesDirectoryExist(videoDiskCacheRoot) then
+		removeVideoCacheTree(videoDiskCacheRoot)
+	end
+end
 
 local function videoCacheKey(path)
 	local h = 5381
@@ -494,7 +522,6 @@ local function loadVideoDiskManifest(path, dir)
 			if not delay or delay <= 0 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
 			totalBytes = totalBytes + size
-			if totalBytes > VIDEO_DISK_CACHE_LIMIT then return nil end
 			frames[i] = {path = framePath, delay = delay}
 		end
 		return {frames = frames, width = width, height = height, totalDuration = 0}
@@ -641,16 +668,9 @@ function advanceVideoPlayback()
 					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
 				if bmpSize <= 0 then
 					videoPlayback.decodeErrorNotified = true
-				elseif videoPlayback.cacheBytes + bmpSize > VIDEO_DISK_CACHE_LIMIT then
-					-- Stop caching but keep draining the native decoder to true EOF.
-					videoPlayback.cacheLimitReached = true
-					videoPlayback.cacheBuilding = false
-					videoPlayback.cacheReady = false
-					if not videoPlayback.limitNotified then
-						videoPlayback.limitNotified = true
-						if notf then notf.addNotification("MP4 cache reached 512 MB. Discarding later frames and draining to the real end.", 8) end
-					end
 				else
+					-- Keep every source-resolution frame. The cache is temporary and
+					-- is removed when the script/game exits (or at next startup after a crash).
 					local index = #videoPlayback.diskFrames + 1
 					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
 						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
@@ -659,7 +679,7 @@ function advanceVideoPlayback()
 						videoPlayback.decodeErrorNotified = true
 						videoPlayback.cacheBuilding = false
 						videoPlayback.cacheReady = false
-						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache.", 7) end
+						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
 					end
 				end
 			end
@@ -1125,6 +1145,7 @@ end
 apply_custom_style()
 end
 function main()
+	cleanupTemporaryVideoCache()
 	if not isSampfuncsLoaded() or not isSampLoaded() then return end
 	while not isSampAvailable() do wait(0) end
 
@@ -1814,6 +1835,7 @@ function onScriptTerminate(script, quitGame)
 			videoPlayback.asyncHandle = nil
 		end
 		videoPlayback.cache:clear(releaseVideoTexture)
+		cleanupTemporaryVideoCache()
 		if videoPlayback.texture then
 			releaseVideoTexture(videoPlayback.texture)
 			videoPlayback.texture = nil
