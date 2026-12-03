@@ -278,7 +278,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
  * completed RGBA frames; ImGui texture creation remains on the Lua thread.
  */
 #ifdef _WIN32
-#define VIDEO_ASYNC_QUEUE_CAPACITY 3
+#define VIDEO_ASYNC_QUEUE_CAPACITY 8 /* bounded decode-ahead; disk cache holds the multi-second prebuffer */
 
 typedef struct {
     uint8_t *rgba;
