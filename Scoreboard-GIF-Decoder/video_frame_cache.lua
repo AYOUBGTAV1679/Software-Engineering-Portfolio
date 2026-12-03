@@ -32,7 +32,7 @@ function Cache:isEmpty()
 end
 
 function Cache:push(frame)
-	if type(frame) ~= "table" or type(frame.path) ~= "string" then
+	if type(frame) ~= "table" or (type(frame.path) ~= "string" and frame.texture == nil) then
 		return false, "invalid frame"
 	end
 	if self:isFull() then
