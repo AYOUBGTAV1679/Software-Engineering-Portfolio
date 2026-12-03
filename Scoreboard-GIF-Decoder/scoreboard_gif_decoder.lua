@@ -480,11 +480,11 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	local f = io.open(tmpPath, "w")
 	if not f then return false end
 	local ok = pcall(function()
-		f:write(tostring(getFileSize(path) or 0), "\\n")
-		f:write(tostring(width), "\\n")
-		f:write(tostring(height), "\\n")
-		f:write(tostring(#frames), "\\n")
-		for _, frame in ipairs(frames) do f:write(string.format("%.9f\\n", frame.delay)) end
+		f:write(tostring(getFileSize(path) or 0), "\n")
+		f:write(tostring(width), "\n")
+		f:write(tostring(height), "\n")
+		f:write(tostring(#frames), "\n")
+		for _, frame in ipairs(frames) do f:write(string.format("%.9f\n", frame.delay)) end
 		f:flush()
 	end)
 	f:close()
@@ -506,7 +506,7 @@ local function writeVideoDiskFrame(dir, index, bmp, bmpSize)
 end
 
 local function startVideoDiskCache(path)
-	local dir = videoDiskCacheRoot .. videoCacheKey(path) .. "\\\\"
+	local dir = videoDiskCacheRoot .. videoCacheKey(path) .. "\\"
 	gifEnsureDir("moonloader\\resource\\SW-Scoreboard-Pro")
 	gifEnsureDir(videoDiskCacheRoot)
 	gifEnsureDir(dir)
