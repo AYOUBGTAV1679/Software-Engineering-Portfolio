@@ -3,9 +3,10 @@
 local M = {}
 
 local FALLBACK_DELAY = 1 / 30
--- Ignore timestamp jumps that would freeze a frame at the end of a loop.
--- 250 ms is a generous VFR allowance while preventing multi-second blank holds.
-local MAX_PTS_DELTA = 0.25
+-- Preserve variable-frame-rate timing, including legitimate pauses between
+-- frames. A 10-second ceiling rejects corrupt timestamps without flattening
+-- ordinary low-FPS or VFR footage into an artificial 30 FPS cadence.
+local MAX_PTS_DELTA = 10.0
 
 local function isFiniteNumber(value)
 	return type(value) == "number"
