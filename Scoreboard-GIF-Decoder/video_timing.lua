@@ -3,7 +3,10 @@
 local M = {}
 
 local FALLBACK_DELAY = 1 / 30
-local MAX_PTS_DELTA = 5
+-- Preserve variable-frame-rate timing, including legitimate pauses between
+-- frames. A 10-second ceiling rejects corrupt timestamps without flattening
+-- ordinary low-FPS or VFR footage into an artificial 30 FPS cadence.
+local MAX_PTS_DELTA = 10.0
 
 local function isFiniteNumber(value)
 	return type(value) == "number"

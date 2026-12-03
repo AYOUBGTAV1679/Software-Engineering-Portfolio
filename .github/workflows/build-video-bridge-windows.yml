@@ -61,6 +61,17 @@ jobs:
           Copy-Item "Scoreboard-GIF-Decoder\scoreboard_gif_decoder.lua" "$package\moonloader\scripts\"
           Copy-Item "Scoreboard-GIF-Decoder\gif_decoder_core.lua" "$package\moonloader\lib\"
           Copy-Item "Scoreboard-GIF-Decoder\video_timing.lua" "$package\moonloader\lib\"
+          Copy-Item "Scoreboard-GIF-Decoder\video_frame_cache.lua" "$package\moonloader\lib\"
+          # Fail the build if any Lua module required by the packaged script is missing.
+          $requiredLua = @(
+            "$package\moonloader\scripts\scoreboard_gif_decoder.lua",
+            "$package\moonloader\lib\gif_decoder_core.lua",
+            "$package\moonloader\lib\video_timing.lua",
+            "$package\moonloader\lib\video_frame_cache.lua"
+          )
+          foreach ($file in $requiredLua) {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Package is missing required Lua file: $file" }
+          }
 
           @"
           SW Scoreboard Pro - Windows x86 package
@@ -92,7 +103,7 @@ jobs:
                   IntPtr module = NativeSmoke.LoadLibraryEx(args[0], IntPtr.Zero, 0x8);
                   if (module == IntPtr.Zero) { Console.Error.WriteLine("LoadLibrary failed: " + Marshal.GetLastWin32Error()); return 10; }
                   try {
-                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close" };
+                      string[] symbols = { "video_open", "video_get_frame", "video_get_width", "video_get_height", "video_rgba_to_bmp", "video_close", "video_async_open", "video_async_status", "video_async_width", "video_async_height", "video_async_poll", "video_async_finished", "video_async_close" };
                       foreach (string symbol in symbols)
                           if (NativeSmoke.GetProcAddress(module, symbol) == IntPtr.Zero) { Console.Error.WriteLine("Missing export: " + symbol); return 11; }
                   } finally { NativeSmoke.FreeLibrary(module); }

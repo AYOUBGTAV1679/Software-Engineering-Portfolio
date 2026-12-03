@@ -296,15 +296,18 @@ end
 -- image, GIF) is completely unaffected.
 --------------------------------------------------------------
 local VideoTiming = require 'video_timing'
+local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
 if ffiOk then
 	ffi.cdef[[
-		void *video_open(const char *path);
-		int   video_get_frame(void *handle, uint8_t *out_rgba, double *out_pts);
+		void *video_async_open(const char *path);
+		int   video_async_status(void *handle);
+		int   video_async_width(void *handle);
+		int   video_async_height(void *handle);
+		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
+		int   video_async_finished(void *handle);
+		void  video_async_close(void *handle);
 		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
-		int   video_get_width(void *handle);
-		int   video_get_height(void *handle);
-		void  video_close(void *handle);
 	]]
 	videoLibOk, videoLib = pcall(ffi.load, "video_bridge.dll")
 end
@@ -314,13 +317,16 @@ local function isVideoPath(path)
 end
 
 local videoPlayback = {
-	path = nil, handle = nil, width = 0, height = 0,
+	path = nil, asyncHandle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
-	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
+	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
+	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
+	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
+	cacheLimitReached = false,
 }
-local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
-local videoFramePath = themsDir .. "\\video-frame-current.bmp"
+local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
+local videoFramePrefix = themsDir .. "\\video-frame-cache-"
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -331,173 +337,420 @@ local function validVideoDimensions(width, height)
 		and width * height <= 4000000
 end
 
--- Decodes the next available frame and updates the background texture.
--- Presentation-timestamp deltas drive frame pacing when available; 30fps is
--- used only when timestamps are absent, repeated, or implausibly far apart.
-function advanceVideoPlayback()
-	if not videoLibOk or isNullVideoHandle(videoPlayback.handle) then return end
-	if videoPlayback.path ~= allset.set.customImgPath then return end
-	local now = ScoreboardNowSeconds()
-	if now < videoPlayback.nextFrameDue then return end
-
-	local bufSize = videoPlayback.width * videoPlayback.height * 4
-	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
-	local buf = videoPlayback.rgbaBuffer
-	local pts = videoPlayback.ptsBuffer
-	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
-
-	if result == 0 then
-		-- End of stream: close before reopening and validate the new handle.
-		local finishedHandle = videoPlayback.handle
-		videoPlayback.handle = nil
-		videoLib.video_close(finishedHandle)
-		local reopened = videoLib.video_open(videoPlayback.path)
-		if isNullVideoHandle(reopened) then
-			customImgLoadError = true
-			videoPlayback.nextFrameDue = now + 1
-			if notf then
-				notf.addNotification("Could not restart the video from its beginning.", 6)
-			end
-			return
-		end
-
-		local width = tonumber(videoLib.video_get_width(reopened))
-		local height = tonumber(videoLib.video_get_height(reopened))
-		if not validVideoDimensions(width, height) then
-			videoLib.video_close(reopened)
-			customImgLoadError = true
-			videoPlayback.nextFrameDue = now + 1
-			if notf then
-				notf.addNotification("Video dimensions became invalid when looping.", 6)
-			end
-			return
-		end
-
-		videoPlayback.handle = reopened
-		videoPlayback.width = width
-		videoPlayback.height = height
-		videoPlayback.lastPts = nil
-		videoPlayback.nextFrameDue = now + (1 / 30)
-		return
-	elseif result ~= 1 then
-		-- A negative result is a decoder failure, not end-of-stream.
-		-- Report it once instead of silently leaving the background blank.
-		videoPlayback.nextFrameDue = now + 0.5
-		if result < 0 and not videoPlayback.decodeErrorNotified then
-			videoPlayback.decodeErrorNotified = true
-			if notf then
-				notf.addNotification("FFmpeg failed while decoding the next MP4 frame.", 7)
-			end
-		end
-		return
+local function releaseVideoTexture(texture)
+	if texture and type(imgui.ReleaseTexture) == "function" then
+		pcall(imgui.ReleaseTexture, texture)
 	end
-
-	local currentPts = tonumber(pts[0])
-	local frameDelay, hasValidPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-	videoPlayback.lastPts = hasValidPts and currentPts or nil
-
-	-- Use the same file-based texture API already used by the working
-	-- static-image and GIF paths. CreateTextureFromMemory is not consistently
-	-- exposed by MoonLoader's Dear ImGui builds and its FFI-pointer signature
-	-- differs between wrappers.
-	if not videoTextureApiOk then
-		videoPlayback.nextFrameDue = now + 1
-		if not videoPlayback.texture and notf then
-			notf.addNotification("This ImGui build has no CreateTextureFromFile API.", 6)
-		end
-		return
-	end
-	local bmp = videoPlayback.bmpBuffer
-	local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-		videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-	if bmpSize <= 0 then
-		videoPlayback.nextFrameDue = now + 0.25
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("Could not convert the decoded video frame to BMP.", 6)
-		end
-		return
-	end
-
-	-- Reuse one temporary BMP slot instead of creating a new disk file per frame.
-	local framePath = videoFramePath
-	local frameFile = io.open(framePath, "wb")
-	if not frameFile then
-		videoPlayback.nextFrameDue = now + 0.5
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("Could not write the temporary video frame.", 6)
-		end
-		return
-	end
-	frameFile:write(ffi.string(bmp, bmpSize))
-	frameFile:close()
-
-	local ok, tex = pcall(imgui.CreateTextureFromFile, framePath)
-	if ok and tex then
-		local oldTexture = videoPlayback.texture
-		videoPlayback.texture = tex
-		customBackground = tex
-		if oldTexture and type(imgui.ReleaseTexture) == "function" then
-			pcall(imgui.ReleaseTexture, oldTexture)
-		end
-	else
-		os.remove(framePath)
-		videoPlayback.nextFrameDue = now + 0.25
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("ImGui could not create a texture from the decoded video frame.", 6)
-		end
-	end
-
-	videoPlayback.nextFrameDue = now + frameDelay
 end
 
-function loadVideoBackground(path)
-	if not videoLibOk then
-		if notf then
-			notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6)
+local function releaseVideoDiskTextures()
+	local released = {}
+	if videoPlayback.diskFrames then
+		for _, frame in ipairs(videoPlayback.diskFrames) do
+			if frame.texture then
+				releaseVideoTexture(frame.texture)
+				released[frame.texture] = true
+				frame.texture = nil
+			end
 		end
-		return false
+	end
+	if videoPlayback.texture and not released[videoPlayback.texture] then
+		releaseVideoTexture(videoPlayback.texture)
+	end
+	videoPlayback.texture = nil
+end
+
+-- Prefer the ImGui memory loader when the installed wrapper exposes it.
+-- The bridge already produced a complete BMP in FFI memory, so this avoids
+-- a disk write + file read for every frame. Older wrappers keep the BMP-file
+-- fallback below.
+local function createVideoFrameTexture(bmp, bmpSize, frameSerial)
+	if type(imgui.CreateTextureFromMemory) == "function" then
+		local ok, texture = pcall(imgui.CreateTextureFromMemory, bmp, bmpSize)
+		if ok and texture then return texture end
 	end
 
-	if not videoTextureApiOk then
-		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromFile.", 6) end
-		return false
+	local slot = ((frameSerial - 1) % videoPlayback.cache.capacity) + 1
+	local framePath = videoFramePrefix .. tostring(slot) .. ".bmp"
+	local frameFile = io.open(framePath, "wb")
+	if not frameFile then return nil, "could not create a temporary video frame file" end
+	local writeOk = pcall(function()
+		frameFile:write(ffi.string(bmp, bmpSize))
+		frameFile:flush()
+	end)
+	local closeOk = pcall(function() frameFile:close() end)
+	if not writeOk or not closeOk then
+		os.remove(framePath)
+		return nil, "could not write a temporary video frame"
 	end
-	local handle = videoLib.video_open(path)
-	if isNullVideoHandle(handle) then
+	local ok, texture = pcall(imgui.CreateTextureFromFile, framePath)
+	os.remove(framePath)
+	if ok and texture then return texture end
+	return nil, "ImGui could not create a video frame texture"
+end
+
+local function restartAsyncVideo(now)
+	if videoPlayback.asyncHandle then
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+	end
+	local reopened = videoLib.video_async_open(videoPlayback.path)
+	if isNullVideoHandle(reopened) then
 		customImgLoadError = true
-		if notf then
-			notf.addNotification("Could not open video file: " .. path, 6)
+		videoPlayback.nextFrameDue = now + 1
+		if not videoPlayback.decodeErrorNotified and notf then
+			videoPlayback.decodeErrorNotified = true
+			notf.addNotification("Could not restart the video from its beginning.", 6)
 		end
 		return false
 	end
+	videoPlayback.asyncHandle = reopened
+	videoPlayback.width, videoPlayback.height = 0, 0
+	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
+	videoPlayback.bmpCapacity = 0
+	videoPlayback.lastPts = nil
+	videoPlayback.loopPending = false
+	return true
+end
 
-	local width = tonumber(videoLib.video_get_width(handle))
-	local height = tonumber(videoLib.video_get_height(handle))
+local function prepareAsyncVideoBuffers()
+	if not videoPlayback.asyncHandle then return false end
+	local status = tonumber(videoLib.video_async_status(videoPlayback.asyncHandle))
+	if status == 0 then return false end
+	if status < 0 then
+		if not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then notf.addNotification("FFmpeg could not open this MP4.", 7) end
+		end
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+		return false
+	end
+	if videoPlayback.rgbaBuffer and videoPlayback.bmpBuffer then return true end
+
+	local width = tonumber(videoLib.video_async_width(videoPlayback.asyncHandle))
+	local height = tonumber(videoLib.video_async_height(videoPlayback.asyncHandle))
 	if not validVideoDimensions(width, height) then
-		videoLib.video_close(handle)
-		customImgLoadError = true
-		if notf then
-			notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.", 6)
+		if not videoPlayback.decodeErrorNotified then
+			videoPlayback.decodeErrorNotified = true
+			if notf then notf.addNotification("Video dimensions are invalid or exceed the 4,000,000-pixel limit.", 6) end
 		end
 		return false
 	end
-
-	videoPlayback.path = path
-	videoPlayback.handle = handle
-	videoPlayback.width = width
-	videoPlayback.height = height
+	videoPlayback.width, videoPlayback.height = width, height
 	local rgbaBytes = width * height * 4
 	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
 	videoPlayback.bmpCapacity = 54 + rgbaBytes
 	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
+	return true
+end
+
+-- FFmpeg demux/decode/scale now runs on the native worker. The game thread
+-- only polls a bounded RGBA queue, converts one ready frame and uploads its
+-- ImGui texture; all ImGui calls remain on MoonLoader's main thread.
+-- MP4 now follows the same persistent frame-cache contract as GIF:
+-- decoded frames are written as BMP files, then a GIF-compatible manifest
+-- (source size, dimensions, frame count, per-frame delays) makes the cache reusable.
+local videoDiskCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
+-- Video frames are temporary session data; no artificial disk-cache size cap.
+
+-- MP4 frame directories are persistent/reusable. Only legacy scratch BMPs
+-- are eligible for cleanup; never recursively remove the active cache tree.
+local function cleanupTemporaryVideoCache()
+	-- MP4 frame directories are reusable caches, not disposable temp files.
+	-- Never recursively delete them while the background loader/decoder may
+	-- still be reading or writing frames. Only remove the legacy fallback
+	-- scratch files, which are not used by the active disk-cache playback path.
+	for slot = 1, 4 do
+		pcall(os.remove, videoFramePrefix .. tostring(slot) .. ".bmp")
+	end
+	return true
+end
+
+local function videoCacheKey(path)
+	local h = 5381
+	for i = 1, #path do h = (h * 33 + path:byte(i)) % 4294967296 end
+	return string.format("%08x", h)
+end
+
+local function videoManifestPath(dir)
+	return dir .. "manifest.txt"
+end
+
+-- Shared file-size helper must be declared before both MP4 and GIF cache code.
+-- A later local declaration is not visible to functions defined above it in Lua.
+local function getFileSize(path)
+	if type(path) ~= "string" or path == "" then return nil end
+	local file, openError = io.open(path, "rb")
+	if not file then return nil, openError end
+	local ok, size = pcall(function() return file:seek("end") end)
+	file:close()
+	if not ok or type(size) ~= "number" then return nil end
+	return size
+end
+
+local function loadVideoDiskManifest(path, dir)
+	local f = io.open(videoManifestPath(dir), "r")
+	if not f then return nil end
+	local ok, entry = pcall(function()
+		local sourceSize = tonumber(f:read("*l"))
+		local width = tonumber(f:read("*l"))
+		local height = tonumber(f:read("*l"))
+		local count = tonumber(f:read("*l"))
+		if not sourceSize or not width or not height or not count or count < 1 then return nil end
+		if sourceSize ~= getFileSize(path) or not validVideoDimensions(width, height) then return nil end
+		local frames, totalBytes = {}, 0
+		for i = 1, count do
+			local delay = tonumber(f:read("*l"))
+			local framePath = dir .. "frame" .. i .. ".bmp"
+			-- Preserve real variable-frame-rate timing. Only reject clearly
+			-- corrupt or implausibly long manifest values; do not force every
+			-- legitimate frame interval below an arbitrary 250 ms ceiling.
+			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
+			local size = getFileSize(framePath) or 0
+			totalBytes = totalBytes + size
+			frames[i] = {path = framePath, delay = delay}
+		end
+		return {frames = frames, width = width, height = height, totalDuration = 0}
+	end)
+	f:close()
+	if not ok or not entry then return nil end
+	for _, frame in ipairs(entry.frames) do entry.totalDuration = entry.totalDuration + frame.delay end
+	return entry
+end
+
+local function saveVideoDiskManifest(path, dir, frames, width, height)
+	local tmpPath = videoManifestPath(dir) .. ".tmp"
+	local f = io.open(tmpPath, "w")
+	if not f then return false end
+	local ok = pcall(function()
+		f:write(tostring(getFileSize(path) or 0), "\n")
+		f:write(tostring(width), "\n")
+		f:write(tostring(height), "\n")
+		f:write(tostring(#frames), "\n")
+		for _, frame in ipairs(frames) do f:write(string.format("%.9f\n", frame.delay)) end
+		f:flush()
+	end)
+	f:close()
+	if not ok then os.remove(tmpPath); return false end
+	os.remove(videoManifestPath(dir))
+	return os.rename(tmpPath, videoManifestPath(dir)) ~= nil
+end
+
+local function writeVideoDiskFrame(dir, index, bmp, bmpSize)
+	local finalPath = dir .. "frame" .. index .. ".bmp"
+	local tmpPath = finalPath .. ".tmp"
+	local f = io.open(tmpPath, "wb")
+	if not f then return false end
+	local ok = pcall(function() f:write(ffi.string(bmp, bmpSize)); f:flush() end)
+	f:close()
+	if not ok then os.remove(tmpPath); return false end
+	os.remove(finalPath)
+	return os.rename(tmpPath, finalPath) ~= nil
+end
+
+local function startVideoDiskCache(path)
+	local dir = videoDiskCacheRoot .. videoCacheKey(path) .. "\\"
+	gifEnsureDir("moonloader\\resource\\SW-Scoreboard-Pro")
+	gifEnsureDir(videoDiskCacheRoot)
+	gifEnsureDir(dir)
+	local cached = loadVideoDiskManifest(path, dir)
+	if cached then
+		videoPlayback.diskFrames = cached.frames
+		videoPlayback.width, videoPlayback.height = cached.width, cached.height
+		videoPlayback.diskFrameIndex = 1
+		videoPlayback.cacheBuilding = false
+		videoPlayback.cacheReady = true
+		videoPlayback.nextFrameDue = 0
+		return true
+	end
+	os.remove(videoManifestPath(dir))
+	videoPlayback.diskCacheDir = dir
+	videoPlayback.diskFrames = {}
+	videoPlayback.diskFrameIndex = 1
+	videoPlayback.cacheBuilding = true
+	videoPlayback.cacheReady = false
+	videoPlayback.cacheBytes = 0
+	videoPlayback.cacheLimitReached = false
+	videoPlayback.cacheSourceSize = getFileSize(path) or 0
+	return false
+end
+
+local function finishVideoDiskCache()
+	if #videoPlayback.diskFrames < 1 then return false end
+	local ok = saveVideoDiskManifest(videoPlayback.path, videoPlayback.diskCacheDir,
+		videoPlayback.diskFrames, videoPlayback.width, videoPlayback.height)
+	if not ok then return false end
+	videoPlayback.cacheBuilding = false
+	videoPlayback.cacheReady = true
+	videoPlayback.diskFrameIndex = 1
+	videoPlayback.nextFrameDue = 0
+	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached BMP frames.", 5) end
+	return true
+end
+
+local function showCachedVideoFrame(now)
+	local frames = videoPlayback.diskFrames
+	if not frames or #frames == 0 or now < videoPlayback.nextFrameDue then return end
+	-- While the first cache is being built, play frames as soon as they are
+	-- written instead of keeping the background blank until the whole MP4 ends.
+	-- Do not wrap to frame 1 until the complete cache is finalized.
+	if videoPlayback.diskFrameIndex > #frames then
+		if videoPlayback.cacheReady or videoPlayback.cacheLimitReached then
+			videoPlayback.diskFrameIndex = 1
+		else
+			return
+		end
+	end
+	local frame = frames[videoPlayback.diskFrameIndex]
+	if not frame then return end
+	if not frame.texture then
+		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not texture then
+			-- Avoid retrying a failed disk/texture load every render tick.
+			-- Keep the current frame selected and retry at a bounded interval;
+			-- this prevents a tight I/O loop from dragging down the game.
+			videoPlayback.nextFrameDue = now + 0.5
+			if not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
+			end
+			return
+		end
+		frame.texture = texture
+	end
+	videoPlayback.texture = frame.texture
+	customBackground = frame.texture
+	videoPlayback.nextFrameDue = now + frame.delay
+	videoPlayback.diskFrameIndex = videoPlayback.diskFrameIndex + 1
+	-- Do not wrap a partially-built cache: wait on its final decoded frame
+	-- until EOF finalizes the full manifest, then restart cleanly from frame 1.
+	if videoPlayback.diskFrameIndex > #frames and videoPlayback.cacheReady then
+		videoPlayback.diskFrameIndex = 1
+	end
+end
+
+function advanceVideoPlayback()
+	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
+	local now = ScoreboardNowSeconds()
+
+	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
+	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
+		showCachedVideoFrame(now)
+	end
+	-- Once the disk cache is complete, playback is entirely cache-backed.
+	if videoPlayback.cacheReady then return end
+	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
+
+	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
+	-- Once the disk limit is reached, discard decoded frames in batches. The
+	-- previous one-frame-per-render drain kept converting every discarded
+	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
+	local maxPolls = videoPlayback.cacheLimitReached and 24 or 1
+	for pollIndex = 1, maxPolls do
+		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
+			videoPlayback.width * videoPlayback.height * 4, pts))
+		if result == 1 then
+			if not videoPlayback.cacheLimitReached then
+				local currentPts = tonumber(pts[0])
+				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
+				end
+				videoPlayback.lastPts = validPts and currentPts or nil
+				local bmp = videoPlayback.bmpBuffer
+				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+				if bmpSize <= 0 then
+					videoPlayback.decodeErrorNotified = true
+				else
+					-- Keep every source-resolution frame. The cache is temporary and
+					-- is removed when the script/game exits (or at next startup after a crash).
+					local index = #videoPlayback.diskFrames + 1
+					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
+						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
+						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
+					else
+						videoPlayback.decodeErrorNotified = true
+						videoPlayback.cacheBuilding = false
+						videoPlayback.cacheReady = false
+						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
+					end
+				end
+			end
+		elseif result == 0 then
+			break
+		else
+			videoPlayback.decodeErrorNotified = true
+			videoPlayback.cacheBuilding = false
+			videoPlayback.cacheReady = false
+			if notf then notf.addNotification("The MP4 decoder failed while building its frame cache.", 7) end
+			break
+		end
+	end
+
+	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
+		-- The native function returns true only after EOF and after every
+		-- decoded frame in its queue has been consumed.
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+		videoPlayback.eofReached = true
+		if videoPlayback.cacheBuilding then
+			if finishVideoDiskCache() then
+				showCachedVideoFrame(now)
+			elseif not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("MP4 frame cache could not be finalized.", 7) end
+			end
+		end
+	end
+end
+
+function loadVideoBackground(path)
+	if not videoLibOk then
+		if notf then notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6) end
+		return false
+	end
+	if type(imgui.CreateTextureFromFile) ~= "function" then
+		if notf then notf.addNotification("Your ImGui build lacks the file texture loader required by the MP4 frame cache.", 6) end
+		return false
+	end
+	if videoPlayback.asyncHandle then
+		videoLib.video_async_close(videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
+	end
+	releaseVideoDiskTextures()
+	local cached = startVideoDiskCache(path)
+	videoPlayback.path = path
+	videoPlayback.width, videoPlayback.height = 0, 0
+	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
+	videoPlayback.bmpCapacity = 0
+	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
+	videoPlayback.cacheLimitReached = false
+	videoPlayback.limitNotified = false
+	videoPlayback.eofReached = false
+	videoPlayback.eofNotified = false
 	videoPlayback.errorNotified = false
+	videoPlayback.loopPending = false
+	videoPlayback.frameSerial = 0
+	if cached then
+		if notf then notf.addNotification("Loaded the saved MP4 frame cache.", 4) end
+		return true
+	end
+	local handle = videoLib.video_async_open(path)
+	if isNullVideoHandle(handle) then
+		customImgLoadError = true
+		videoPlayback.cacheBuilding = false
+		videoPlayback.cacheReady = false
+		if notf then notf.addNotification("Could not start the MP4 cache decoder.", 6) end
+		return false
+	end
+	videoPlayback.asyncHandle = handle
+	if notf then notf.addNotification("Preparing MP4 frame cache in the background. First playback starts after caching.", 6) end
 	return true
 end
 
@@ -563,14 +816,6 @@ end
 -- automatically if the source file's size changes.
 local function gifManifestPath(frameDir)
 	return frameDir .. "manifest.txt"
-end
-
-local function getFileSize(path)
-	local f = io.open(path, "rb")
-	if not f then return nil end
-	local size = f:seek("end")
-	f:close()
-	return size
 end
 
 local function loadGifManifest(path, frameDir)
@@ -678,14 +923,12 @@ end
 function loadCustomBackground()
 	-- Release the previous native decoder and video texture when switching
 	-- backgrounds; otherwise every video selection can leak GPU memory.
-	if videoPlayback.handle and videoLibOk then
-		pcall(videoLib.video_close, videoPlayback.handle)
-		videoPlayback.handle = nil
+	if videoPlayback.asyncHandle and videoLibOk then
+		pcall(videoLib.video_async_close, videoPlayback.asyncHandle)
+		videoPlayback.asyncHandle = nil
 	end
-	if videoPlayback.texture and type(imgui.ReleaseTexture) == "function" then
-		pcall(imgui.ReleaseTexture, videoPlayback.texture)
-	end
-	videoPlayback.texture = nil
+	videoPlayback.cache:clear(releaseVideoTexture)
+	releaseVideoDiskTextures()
 	videoPlayback.width = 0
 	videoPlayback.height = 0
 	videoPlayback.rgbaBuffer = nil
@@ -694,6 +937,7 @@ function loadCustomBackground()
 	videoPlayback.bmpCapacity = 0
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
+	videoPlayback.loopPending = false
 	customBackground = nil
 	customImgLoadError = false
 	gifPlayback.path = nil
@@ -895,6 +1139,9 @@ end
 function main()
 	if not isSampfuncsLoaded() or not isSampLoaded() then return end
 	while not isSampAvailable() do wait(0) end
+	-- Keep reusable MP4 frame caches intact. Cleaning the cache tree here
+	-- races the asynchronous loadCustomBackground thread and can delete frames
+	-- while they are being written or read. Legacy scratch files are harmless.
 
 	local h, n = findFirstFile('moonloader\\resource\\SW-Scoreboard-Pro\\*')
 	local i = 1
@@ -1577,6 +1824,16 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		if videoLibOk and videoPlayback.asyncHandle then
+			videoLib.video_async_close(videoPlayback.asyncHandle)
+			videoPlayback.asyncHandle = nil
+		end
+		videoPlayback.cache:clear(releaseVideoTexture)
+		cleanupTemporaryVideoCache()
+		if videoPlayback.texture then
+			releaseVideoTexture(videoPlayback.texture)
+			videoPlayback.texture = nil
+		end
 		if not doesDirectoryExist("moonloader\\config") then
 			createDirectory("moonloader\\config")
 		end
