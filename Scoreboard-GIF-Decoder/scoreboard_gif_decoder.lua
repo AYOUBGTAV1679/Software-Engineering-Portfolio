@@ -462,8 +462,8 @@ function loadVideoBackground(path)
 		return false
 	end
 
-	if not videoTextureApiOk then
-		if notf then notf.addNotification("Your ImGui build lacks CreateTextureFromFile.", 6) end
+	if not videoTextureMemoryApiOk and not videoTextureFileApiOk then
+		if notf then notf.addNotification("Your ImGui build has no supported texture loading API.", 6) end
 		return false
 	end
 	local handle = videoLib.video_open(path)
