@@ -319,7 +319,8 @@ local videoPlayback = {
 	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
 }
-local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function"
+local videoTextureMemoryApiOk = type(imgui.CreateTextureFromMemory) == "function"
+local videoTextureFileApiOk = type(imgui.CreateTextureFromFile) == "function"
 local videoFramePath = themsDir .. "\\video-frame-current.bmp"
 
 local function isNullVideoHandle(handle)
@@ -400,10 +401,10 @@ function advanceVideoPlayback()
 	-- static-image and GIF paths. CreateTextureFromMemory is not consistently
 	-- exposed by MoonLoader's Dear ImGui builds and its FFI-pointer signature
 	-- differs between wrappers.
-	if not videoTextureApiOk then
+	if not videoTextureMemoryApiOk and not videoTextureFileApiOk then
 		videoPlayback.nextFrameDue = now + 1
 		if not videoPlayback.texture and notf then
-			notf.addNotification("This ImGui build has no CreateTextureFromFile API.", 6)
+			notf.addNotification("This ImGui build has no supported texture loading API.", 6)
 		end
 		return
 	end
@@ -420,20 +421,26 @@ function advanceVideoPlayback()
 	end
 
 	-- Reuse one temporary BMP slot instead of creating a new disk file per frame.
-	local framePath = videoFramePath
-	local frameFile = io.open(framePath, "wb")
-	if not frameFile then
-		videoPlayback.nextFrameDue = now + 0.5
-		if not videoPlayback.errorNotified and notf then
-			videoPlayback.errorNotified = true
-			notf.addNotification("Could not write the temporary video frame.", 6)
+	-- Prefer the native in-memory texture API. The previous implementation
+	-- wrote every decoded frame to disk and synchronously re-opened that BMP,
+	-- adding avoidable filesystem and image-decoding work to every game frame.
+	local ok, tex
+	if videoTextureMemoryApiOk then
+		ok, tex = pcall(imgui.CreateTextureFromMemory, bmp, bmpSize)
+	elseif videoTextureFileApiOk then
+		local frameFile = io.open(videoFramePath, "wb")
+		if not frameFile then
+			videoPlayback.nextFrameDue = now + 0.5
+			if not videoPlayback.errorNotified and notf then
+				videoPlayback.errorNotified = true
+				notf.addNotification("Could not write the temporary video frame.", 6)
+			end
+			return
 		end
-		return
+		frameFile:write(ffi.string(bmp, bmpSize))
+		frameFile:close()
+		ok, tex = pcall(imgui.CreateTextureFromFile, videoFramePath)
 	end
-	frameFile:write(ffi.string(bmp, bmpSize))
-	frameFile:close()
-
-	local ok, tex = pcall(imgui.CreateTextureFromFile, framePath)
 	if ok and tex then
 		local oldTexture = videoPlayback.texture
 		videoPlayback.texture = tex
@@ -442,7 +449,6 @@ function advanceVideoPlayback()
 			pcall(imgui.ReleaseTexture, oldTexture)
 		end
 	else
-		os.remove(framePath)
 		videoPlayback.nextFrameDue = now + 0.25
 		if not videoPlayback.errorNotified and notf then
 			videoPlayback.errorNotified = true
