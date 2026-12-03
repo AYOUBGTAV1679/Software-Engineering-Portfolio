@@ -318,6 +318,7 @@ local videoPlayback = {
 	nextFrameDue = 0, texture = nil, lastPts = nil,
 	-- Reuse multi-megabyte FFI buffers instead of allocating them every frame.
 	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
+	diskEntry = nil, diskIndex = 1, cacheDir = nil, cacheFrames = nil, cacheBytes = 0, cacheFailed = false,
 }
 -- MoonLoader ImGui builds expose different names for the same in-memory
 -- image loader. Keep both variants; some builds only provide the FileInMemory
@@ -329,6 +330,66 @@ local videoTextureMemoryApi = type(imgui.CreateTextureFromMemory) == "function"
 local videoTextureFileApiOk = type(imgui.CreateTextureFromFile) == "function"
 local videoTextureMemoryApiOk = videoTextureMemoryApi ~= nil
 local videoFramePath = themsDir .. "\\video-frame-current.bmp"
+
+local VIDEO_CACHE_LIMIT = 512 * 1024 * 1024
+local videoCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
+local function videoSourceSize(path)
+ local f=io.open(path,"rb"); if not f then return nil end
+ local n=f:seek("end"); f:close(); return n
+end
+local function videoCacheHash(path)
+ local h=5381
+ for i=1,#path do h=(h*33+string.byte(path,i))%2147483647 end
+ return tostring(h)
+end
+local function videoCacheDirectory(path)
+ local root="moonloader\\resource\\SW-Scoreboard-Pro"
+ if not doesDirectoryExist(root) then createDirectory(root) end
+ if not doesDirectoryExist(videoCacheRoot) then createDirectory(videoCacheRoot) end
+ local dir=videoCacheRoot..videoCacheHash(path).."\\"
+ if not doesDirectoryExist(dir) then createDirectory(dir) end
+ return dir
+end
+local function videoLoadDiskManifest(path, dir)
+ local f=io.open(dir.."manifest.txt","r"); if not f then return nil end
+ local ok, entry=pcall(function()
+  local sourceSize=tonumber(f:read("*l")); local w=tonumber(f:read("*l"))
+  local h=tonumber(f:read("*l")); local count=tonumber(f:read("*l"))
+  if sourceSize~=videoSourceSize(path) or not validVideoDimensions(w,h) or not count or count<1 or count>100000 then return nil end
+  local frames={}
+  for i=1,count do
+   local delay=tonumber(f:read("*l")); local fp=dir..string.format("frame%06d.bmp",i)
+   local sf=io.open(fp,"rb"); local size=nil
+   if sf then size=sf:seek("end"); sf:close() end
+   if not delay or delay<=0 or not size or size<54 then return nil end
+   frames[i]={path=fp,delay=delay}
+  end
+  return {frames=frames,w=w,h=h}
+ end)
+ f:close(); if ok then return entry end
+ return nil
+end
+local function videoSaveDiskManifest(path, entry)
+ local tmp=io.open(entry.cacheDir.."manifest.tmp","w"); if not tmp then return false end
+ tmp:write(tostring(videoSourceSize(path) or 0),"\n",tostring(entry.w),"\n",tostring(entry.h),"\n",tostring(#entry.frames),"\n")
+ for _,fr in ipairs(entry.frames) do tmp:write(string.format("%.9f",fr.delay),"\n") end
+ tmp:close()
+ os.remove(entry.cacheDir.."manifest.txt")
+ return os.rename(entry.cacheDir.."manifest.tmp",entry.cacheDir.."manifest.txt") ~= nil
+end
+local function videoShowDiskFrame(index)
+ local entry=videoPlayback.diskEntry
+ if not entry or #entry.frames==0 then return false end
+ local frame=entry.frames[index]; if not frame then return false end
+ local ok, tex=pcall(imgui.CreateTextureFromFile,frame.path)
+ if not ok or not tex then return false end
+ local old=videoPlayback.texture
+ videoPlayback.texture=tex; customBackground=tex
+ if old and type(imgui.ReleaseTexture)=="function" then pcall(imgui.ReleaseTexture,old) end
+ videoPlayback.diskIndex=index
+ videoPlayback.nextFrameDue=ScoreboardNowSeconds()+frame.delay
+ return true
+end
 
 local function isNullVideoHandle(handle)
 	return handle == nil or (ffiOk and ffi and handle == ffi.NULL)
@@ -343,6 +404,16 @@ end
 -- Presentation-timestamp deltas drive frame pacing when available; 30fps is
 -- used only when timestamps are absent, repeated, or implausibly far apart.
 function advanceVideoPlayback()
+	if videoPlayback.diskEntry then
+		if videoPlayback.path ~= allset.set.customImgPath then return end
+		local now=ScoreboardNowSeconds()
+		if now>=videoPlayback.nextFrameDue then
+			local nextIndex=videoPlayback.diskIndex+1
+			if nextIndex>#videoPlayback.diskEntry.frames then nextIndex=1 end
+			videoShowDiskFrame(nextIndex)
+		end
+		return
+	end
 	if not videoLibOk or isNullVideoHandle(videoPlayback.handle) then return end
 	if videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
@@ -355,6 +426,17 @@ function advanceVideoPlayback()
 	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
 
 	if result == 0 then
+		if not videoPlayback.cacheFailed and videoPlayback.cacheFrames and #videoPlayback.cacheFrames>0 then
+			local finished=videoPlayback.handle
+			local entry={frames=videoPlayback.cacheFrames,w=videoPlayback.width,h=videoPlayback.height,cacheDir=videoPlayback.cacheDir}
+			if videoSaveDiskManifest(videoPlayback.path,entry) then
+				videoPlayback.handle=nil
+				if finished then videoLib.video_close(finished) end
+				videoPlayback.diskEntry=entry; videoPlayback.diskIndex=0
+				videoShowDiskFrame(1)
+				return
+			end
+		end
 		-- End of stream: close before reopening and validate the new handle.
 		local finishedHandle = videoPlayback.handle
 		videoPlayback.handle = nil
@@ -423,6 +505,29 @@ function advanceVideoPlayback()
 		return
 	end
 
+	-- Persist every decoded full-resolution BMP frame for later playback.
+	if videoPlayback.cacheFrames and not videoPlayback.cacheFailed then
+		local frameBytes=tonumber(bmpSize)
+		if videoPlayback.cacheBytes+frameBytes>VIDEO_CACHE_LIMIT then
+			videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+		else
+			local n=#videoPlayback.cacheFrames+1
+			local fp=videoPlayback.cacheDir..string.format("frame%06d.bmp",n)
+			local out=io.open(fp,"wb")
+			if out then
+				local wrote,err=pcall(function() out:write(ffi.string(bmp,frameBytes)); out:close() end)
+				if wrote then
+					videoPlayback.cacheBytes=videoPlayback.cacheBytes+frameBytes
+					videoPlayback.cacheFrames[n]={path=fp,delay=frameDelay}
+				else
+					pcall(function() out:close() end); videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+				end
+			else
+				videoPlayback.cacheFailed=true; videoPlayback.cacheFrames=nil
+			end
+		end
+	end
+
 	-- Try the in-memory API first. Wrapper builds differ in the exported
 	-- function name and may reject a memory upload at runtime even when the
 	-- Lua function exists. In either case, fall back to the known file loader.
@@ -478,6 +583,15 @@ function advanceVideoPlayback()
 end
 
 function loadVideoBackground(path)
+	local cacheDir=videoCacheDirectory(path)
+	local cached=videoLoadDiskManifest(path,cacheDir)
+	if cached then
+		videoPlayback.path=path; videoPlayback.width=cached.w; videoPlayback.height=cached.h
+		videoPlayback.diskEntry=cached; videoPlayback.diskIndex=0; videoPlayback.nextFrameDue=0
+		videoPlayback.handle=nil
+		return videoShowDiskFrame(1)
+	end
+	videoPlayback.diskEntry=nil
 	if not videoLibOk then
 		if notf then
 			notf.addNotification("Video backgrounds need video_bridge.dll + FFI, which isn't available here.", 6)
@@ -510,6 +624,11 @@ function loadVideoBackground(path)
 	end
 
 	videoPlayback.path = path
+	videoPlayback.diskEntry = nil
+	videoPlayback.cacheDir = cacheDir
+	videoPlayback.cacheFrames = {}
+	videoPlayback.cacheBytes = 0
+	videoPlayback.cacheFailed = false
 	videoPlayback.handle = handle
 	videoPlayback.width = width
 	videoPlayback.height = height
@@ -710,6 +829,9 @@ function loadCustomBackground()
 		pcall(imgui.ReleaseTexture, videoPlayback.texture)
 	end
 	videoPlayback.texture = nil
+	videoPlayback.diskEntry = nil
+	videoPlayback.diskIndex = 1
+	videoPlayback.cacheFrames = nil
 	videoPlayback.width = 0
 	videoPlayback.height = 0
 	videoPlayback.rgbaBuffer = nil
