@@ -629,7 +629,7 @@ function advanceVideoPlayback()
 	-- During the initial cache pass, decode as quickly as the game loop and
 	-- bounded disk queue allow. Presentation timing is applied only after EOF,
 	-- when playback starts from the completed on-disk frame sequence.
-	if videoPlayback.cacheFinalizeRequested then return end
+	if videoPlayback.cacheFinalizeRequested and not videoPlayback.cacheFailed then return end
 	if not videoPlayback.cacheRecording and now < videoPlayback.nextFrameDue then return end
 
 	local bufSize = videoPlayback.width * videoPlayback.height * 4
