@@ -156,6 +156,7 @@ end
 local ToScreen = convertGameScreenCoordsToWindowScreenCoords
 local show_main_window = imgui.ImBool(false)
 local show_set_window = imgui.ImBool(false)
+local settingsPanelNeedsFocus = false
 local searchBuf = imgui.ImBuffer(256)
 local createThemBuf = imgui.ImBuffer(32)
 local playerCount = 0
@@ -1363,6 +1364,13 @@ function imgui.OnDrawFrame()
 			imgui.PushStyleVar(imgui.StyleVar.WindowPadding, imgui.ImVec2(6.0, 6.0))
 			imgui.SetNextWindowPos(imgui.ImVec2(w-300, y), imgui.Cond.FirstUseEver, imgui.ImVec2(0.0, 0.0))
 			imgui.SetNextWindowSize(imgui.ImVec2(300, 350), imgui.Cond.FirstUseEver)
+			-- The scoreboard window is submitted after this panel each frame.
+			-- Raise the settings panel when opened so the scoreboard cannot
+			-- sit over it and intercept mouse clicks intended for its tabs.
+			if settingsPanelNeedsFocus then
+				pcall(imgui.SetNextWindowFocus)
+				settingsPanelNeedsFocus = false
+			end
 			imgui.Begin('Control Panel', show_set_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.AlwaysAutoResize)
 
 			local tabNames = {'General', 'Colors', 'Image', 'Video', 'Note'}
@@ -1829,6 +1837,7 @@ function imgui.OnDrawFrame()
 		imgui.PushStyleColor(imgui.Col.ButtonActive, imgui.ImVec4(1, 1, 1, 0.16))
 		if imgui.Button(bText, imgui.ImVec2(bSize.x + 10, 0)) then
 			show_set_window.v = not show_set_window.v
+			if show_set_window.v then settingsPanelNeedsFocus = true end
 		end
 		imgui.PopStyleColor(3)
 
