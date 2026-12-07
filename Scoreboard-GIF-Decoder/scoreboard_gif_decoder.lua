@@ -310,7 +310,7 @@ local videoLibOk, videoLib = false, nil
 local videoAudioMciOk, videoAudioMci = false, nil
 if ffiOk then
 	pcall(ffi.cdef, [[
-		unsigned int mciSendStringA(const char *command, char *returnString, unsigned int returnLength, void *callback);
+		unsigned int __stdcall mciSendStringA(const char *command, char *returnString, unsigned int returnLength, void *callback);
 	]])
 	videoAudioMciOk, videoAudioMci = pcall(ffi.load, "winmm")
 	ffi.cdef[[
