@@ -45,12 +45,16 @@ local allset = inicfg.load({
 		customImgList = "",
 		customImgCycle = 0,
 		customImgCycleInterval = 5,
+		videoAudioEnabled = 1,
 		imageOpacity = 100
 	},
 	cheat = {}
 }, "SW-Scoreboard-Pro")
 if allset.set.imageOpacity == nil then
 	allset.set.imageOpacity = 100
+end
+if allset.set.videoAudioEnabled == nil then
+	allset.set.videoAudioEnabled = 1
 end
 -- Title bar is locked to "Custom text" and Nickname view is locked to "Colored name".
 -- These are no longer user-changeable, so any old saved value is forced back to the fixed one.
@@ -298,7 +302,12 @@ end
 local VideoTiming = require 'video_timing'
 local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
+local videoAudioMciOk, videoAudioMci = false, nil
 if ffiOk then
+	pcall(ffi.cdef, [[
+		unsigned int mciSendStringA(const char *command, char *returnString, unsigned int returnLength, void *callback);
+	]])
+	videoAudioMciOk, videoAudioMci = pcall(ffi.load, "winmm")
 	ffi.cdef[[
 		void *video_async_open(const char *path);
 		int   video_async_status(void *handle);
@@ -316,6 +325,32 @@ end
 
 local function isVideoPath(path)
 	return path ~= nil and path:lower():match("%.mp4$") ~= nil
+end
+
+-- Optional Windows MCI audio playback, separate from FFmpeg's video decoder.
+-- Codec/container support depends on the Windows media stack installed on the PC.
+local videoAudioMciAlias = "sw_scoreboard_video_audio"
+local videoAudioMciPath = nil
+local function stopVideoAudioMci()
+	if videoAudioMciOk and videoAudioMci then
+		pcall(function() videoAudioMci.mciSendStringA("stop " .. videoAudioMciAlias, nil, 0, nil) end)
+		pcall(function() videoAudioMci.mciSendStringA("close " .. videoAudioMciAlias, nil, 0, nil) end)
+	end
+	videoAudioMciPath = nil
+end
+local function startVideoAudioMci(path)
+	stopVideoAudioMci()
+	if not videoAudioMciOk or not videoAudioMci or allset.set.videoAudioEnabled ~= 1 or not isVideoPath(path) then return false end
+	local safePath = tostring(path):gsub('"', '')
+	local openCommand = 'open "' .. safePath .. '" type mpegvideo alias ' .. videoAudioMciAlias
+	local openResult = -1
+	pcall(function() openResult = tonumber(videoAudioMci.mciSendStringA(openCommand, nil, 0, nil)) end)
+	if openResult ~= 0 then return false end
+	local playResult = -1
+	pcall(function() playResult = tonumber(videoAudioMci.mciSendStringA("play " .. videoAudioMciAlias .. " repeat", nil, 0, nil)) end)
+	if playResult ~= 0 then stopVideoAudioMci(); return false end
+	videoAudioMciPath = path
+	return true
 end
 
 local videoPlayback = {
@@ -994,6 +1029,8 @@ function advanceGifPlayback()
 end
 
 function loadCustomBackground()
+	-- Stop any previous MP4 audio immediately when changing backgrounds.
+	stopVideoAudioMci()
 	-- Release the previous native decoder and video texture when switching
 	-- backgrounds; otherwise every video selection can leak GPU memory.
 	if videoPlayback.asyncHandle and videoLibOk then
@@ -1017,6 +1054,9 @@ function loadCustomBackground()
 	videoPlayback.path = nil
 	if allset.set.customImgPath and #allset.set.customImgPath > 0 then
 		if doesFileExist(allset.set.customImgPath) then
+			if isVideoPath(allset.set.customImgPath) then
+				startVideoAudioMci(allset.set.customImgPath)
+			end
 			if isGifPath(allset.set.customImgPath) then
 				local entry = decodeAndCacheGif(allset.set.customImgPath)
 				if entry.error then
@@ -1570,6 +1610,18 @@ function imgui.OnDrawFrame()
 					imgui.TextColored(imgui.ImVec4(1.0, 0.4, 0.4, 1.0), 'Video picker unavailable: ' .. tostring(browseDialogError))
 				end
 				if isVideoPath(allset.set.customImgPath) then
+					local audioEnabled = imgui.ImBool(allset.set.videoAudioEnabled == 1)
+					if imgui.Checkbox("Play video audio", audioEnabled) then
+						allset.set.videoAudioEnabled = audioEnabled.v and 1 or 0
+						inicfg.save(allset, "SW-Scoreboard-Pro")
+						if audioEnabled.v then
+							local started = startVideoAudioMci(allset.set.customImgPath)
+							if not started and notf then notf.addNotification("Windows could not open MP4 audio; codec/container support may be unavailable.", 6) end
+						else
+							stopVideoAudioMci()
+						end
+					end
+					if not videoAudioMciOk then imgui.TextDisabled("Windows audio playback bridge unavailable.") end
 					imgui.Text('Selected video:')
 					imgui.TextWrapped(allset.set.customImgPath)
 					if videoLibOk then
@@ -1897,6 +1949,7 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		stopVideoAudioMci()
 		if videoLibOk and videoPlayback.asyncHandle then
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
