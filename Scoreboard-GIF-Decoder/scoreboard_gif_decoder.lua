@@ -1366,6 +1366,10 @@ function imgui.OnDrawFrame()
 			imgui.Begin('Control Panel', show_set_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.AlwaysAutoResize)
 
 			local tabNames = {'General', 'Colors', 'Image', 'Video', 'Note'}
+			-- Keep all five tabs inside the 300px control-panel window.
+			-- The previous 54px buttons plus default item spacing exceeded
+			-- the available width, leaving the rightmost tabs clipped.
+			imgui.PushStyleVar(imgui.StyleVar.ItemSpacing, imgui.ImVec2(2, 2))
 			for i = 0, 4 do
 				if i > 0 then imgui.SameLine() end
 				local isActive = settingsTab.v == i
@@ -1373,15 +1377,15 @@ function imgui.OnDrawFrame()
 					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.26, 0.59, 0.98, 0.75))
 					imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.26, 0.59, 0.98, 0.9))
 				else
-					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.20, 0.20, 0.24, 0.6))
+					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.18, 0.18, 0.22, 0.65))
 					imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.28, 0.28, 0.34, 0.8))
 				end
-				if imgui.Button(tabNames[i + 1], imgui.ImVec2(54, 24)) then
+				if imgui.Button(tabNames[i + 1], imgui.ImVec2(50, 26)) then
 					settingsTab.v = i
 				end
 				imgui.PopStyleColor(2)
 			end
-			imgui.Dummy(imgui.ImVec2(0, 2))
+			imgui.PopStyleVar()			imgui.Dummy(imgui.ImVec2(0, 2))
 
 			if settingsTab.v == 0 then
 				imgui.AlignTextToFramePadding()
