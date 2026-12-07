@@ -415,6 +415,47 @@ local function releaseVideoDiskTextures()
 		releaseVideoTexture(videoPlayback.texture)
 	end
 	videoPlayback.texture = nil
+	videoPlayback.displayedFrame = nil
+end
+
+-- Keep only the currently displayed MP4 texture on the GPU. The previous
+-- implementation retained one full-resolution GPU texture for every decoded
+-- frame, so a 14-second 30 FPS clip could accumulate hundreds of textures.
+local function activateCachedVideoFrame(frame, now)
+	if not frame then return false end
+	if frame == videoPlayback.displayedFrame and frame.texture then
+		videoPlayback.texture = frame.texture
+		customBackground = frame.texture
+		return true
+	end
+
+	local texture = frame.texture
+	if not texture then
+		local ok, created = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not created then
+			videoPlayback.nextFrameDue = now + 0.5
+			if not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
+			end
+			return false
+		end
+		texture = created
+	end
+
+	local previous = videoPlayback.displayedFrame
+	frame.texture = texture
+	videoPlayback.displayedFrame = frame
+	videoPlayback.texture = texture
+	customBackground = texture
+
+	-- Release only after the replacement texture was created successfully,
+	-- avoiding a blank background if the next frame cannot be uploaded.
+	if previous and previous ~= frame and previous.texture then
+		releaseVideoTexture(previous.texture)
+		previous.texture = nil
+	end
+	return true
 end
 
 -- Prefer the ImGui memory loader when the installed wrapper exposes it.
@@ -673,23 +714,7 @@ local function showCachedVideoFrame(now)
 	end
 	local frame = frames[videoPlayback.diskFrameIndex]
 	if not frame then return end
-	if not frame.texture then
-		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
-		if not ok or not texture then
-			-- Avoid retrying a failed disk/texture load every render tick.
-			-- Keep the current frame selected and retry at a bounded interval;
-			-- this prevents a tight I/O loop from dragging down the game.
-			videoPlayback.nextFrameDue = now + 0.5
-			if not videoPlayback.errorNotified then
-				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
-			end
-			return
-		end
-		frame.texture = texture
-	end
-	videoPlayback.texture = frame.texture
-	customBackground = frame.texture
+	if not activateCachedVideoFrame(frame, now) then return end
 	videoPlayback.nextFrameDue = now + frame.delay
 	videoPlayback.diskFrameIndex = videoPlayback.diskFrameIndex + 1
 	-- Do not wrap a partially-built cache: wait on its final decoded frame
@@ -706,13 +731,7 @@ end
 local function showVideoPrebufferFrame()
 	local frame = videoPlayback.diskFrames and videoPlayback.diskFrames[1]
 	if not frame then return end
-	if not frame.texture then
-		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
-		if not ok or not texture then return end
-		frame.texture = texture
-	end
-	videoPlayback.texture = frame.texture
-	customBackground = frame.texture
+	activateCachedVideoFrame(frame, ScoreboardNowSeconds())
 end
 
 local function videoDiskBufferSeconds()
@@ -822,6 +841,8 @@ function advanceVideoPlayback()
 				videoPlayback.diskFrames = {}
 				videoPlayback.diskFrameIndex = 1
 				videoPlayback.prebufferReady = false
+				videoPlayback.displayedFrame = nil
+				videoPlayback.texture = nil
 				customBackground = nil
 				if not videoPlayback.errorNotified then
 					videoPlayback.errorNotified = true
