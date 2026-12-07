@@ -683,6 +683,16 @@ local function startVideoDiskCache(path)
 		return true
 	end
 	os.remove(videoManifestPath(dir))
+	-- Remove legacy uncompressed BMP frames after rejecting the old manifest.
+	-- Otherwise switching to PNG would leave the old multi-gigabyte cache behind.
+	for legacyIndex = 1, 100000 do
+		local legacyPath = dir .. "frame" .. legacyIndex .. ".bmp"
+		if doesFileExist(legacyPath) then
+			pcall(os.remove, legacyPath)
+		elseif legacyIndex > 1 then
+			break
+		end
+	end
 	videoPlayback.diskCacheDir = dir
 	videoPlayback.diskFrames = {}
 	videoPlayback.diskFrameIndex = 1
