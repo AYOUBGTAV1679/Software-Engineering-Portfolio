@@ -337,35 +337,71 @@ end
 -- Codec/container support depends on the Windows media stack installed on the PC.
 local videoAudioMciAlias = "sw_scoreboard_video_audio"
 local videoAudioMciPath = nil
+-- MCI is driven only from the script's main MoonLoader loop. Calling WinMM
+-- from the startup lua_thread / ImGui callbacks could race MoonLoader's
+-- coroutine scheduler and produce "cannot resume non-suspended coroutine".
+local videoAudioMciPending = nil
+local videoAudioMciVolumePending = false
+local function sendVideoAudioMci(command)
+	if not videoAudioMciOk or not videoAudioMci then return false end
+	local ok, result = pcall(function()
+		return tonumber(videoAudioMci.mciSendStringA(command, nil, 0, nil))
+	end)
+	return ok and result == 0
+end
 local function stopVideoAudioMci()
-	if videoAudioMciOk and videoAudioMci then
-		pcall(function() videoAudioMci.mciSendStringA("stop " .. videoAudioMciAlias, nil, 0, nil) end)
-		pcall(function() videoAudioMci.mciSendStringA("close " .. videoAudioMciAlias, nil, 0, nil) end)
-	end
+	videoAudioMciPending = {kind = "stop"}
 	videoAudioMciPath = nil
 end
 local function applyVideoAudioMciVolume()
 	if not videoAudioMciOk or not videoAudioMci then return false end
-	local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
-	local result = -1
-	pcall(function() result = tonumber(videoAudioMci.mciSendStringA("setaudio " .. videoAudioMciAlias .. " volume to " .. volume, nil, 0, nil)) end)
-	return result == 0
+	videoAudioMciVolumePending = true
+	return true
 end
 local function startVideoAudioMci(path)
-	stopVideoAudioMci()
-	if not videoAudioMciOk or not videoAudioMci or allset.set.videoAudioEnabled ~= 1 or not isVideoPath(path) then return false end
-	local safePath = tostring(path):gsub('"', '')
-	local openCommand = 'open "' .. safePath .. '" type mpegvideo alias ' .. videoAudioMciAlias
-	local openResult = -1
-	pcall(function() openResult = tonumber(videoAudioMci.mciSendStringA(openCommand, nil, 0, nil)) end)
-	if openResult ~= 0 then return false end
-	-- MCI volume scale is 0..1000; user-facing setting is 0..100 percent.
-	applyVideoAudioMciVolume()
-	local playResult = -1
-	pcall(function() playResult = tonumber(videoAudioMci.mciSendStringA("play " .. videoAudioMciAlias .. " repeat", nil, 0, nil)) end)
-	if playResult ~= 0 then stopVideoAudioMci(); return false end
-	videoAudioMciPath = path
+	if not videoAudioMciOk or not videoAudioMci or allset.set.videoAudioEnabled ~= 1 or not isVideoPath(path) then
+		stopVideoAudioMci()
+		return false
+	end
+	videoAudioMciPending = {kind = "start", path = tostring(path)}
+	videoAudioMciPath = tostring(path)
 	return true
+end
+local function processVideoAudioMciQueue()
+	if not videoAudioMciOk or not videoAudioMci then
+		videoAudioMciPending = nil
+		videoAudioMciVolumePending = false
+		videoAudioMciPath = nil
+		return
+	end
+	local pending = videoAudioMciPending
+	videoAudioMciPending = nil
+	if pending then
+		-- Always close the old alias before opening a replacement.
+		sendVideoAudioMci("stop " .. videoAudioMciAlias)
+		sendVideoAudioMci("close " .. videoAudioMciAlias)
+		if pending.kind == "start" then
+			local safePath = tostring(pending.path):gsub('"', '')
+			local openCommand = 'open "' .. safePath .. '" type mpegvideo alias ' .. videoAudioMciAlias
+			if sendVideoAudioMci(openCommand) then
+				local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
+				sendVideoAudioMci("setaudio " .. videoAudioMciAlias .. " volume to " .. volume)
+				if not sendVideoAudioMci("play " .. videoAudioMciAlias .. " repeat") then
+					sendVideoAudioMci("close " .. videoAudioMciAlias)
+					videoAudioMciPath = nil
+				end
+			else
+				videoAudioMciPath = nil
+			end
+		end
+	end
+	if videoAudioMciVolumePending then
+		videoAudioMciVolumePending = false
+		if videoAudioMciPath then
+			local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
+			sendVideoAudioMci("setaudio " .. videoAudioMciAlias .. " volume to " .. volume)
+		end
+	end
 end
 
 local videoPlayback = {
@@ -1297,8 +1333,9 @@ function main()
 			end
 		end
 		imgui.Process = show_main_window.v
-		-- TAB is handled in onWindowMessage so it cannot be consumed
-		-- before the polling loop sees it.
+		-- Serialize WinMM/MCI calls on the main script coroutine.
+		processVideoAudioMciQueue()
+		-- TAB is handled in onWindowMessage.
 	end
 end
 
