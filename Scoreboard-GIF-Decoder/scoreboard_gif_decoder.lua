@@ -343,11 +343,10 @@ local videoAudioMciPath = nil
 local videoAudioMciPending = nil
 local videoAudioMciVolumePending = false
 local function sendVideoAudioMci(command)
-	if not videoAudioMciOk or not videoAudioMci then return false end
-	local ok, result = pcall(function()
-		return tonumber(videoAudioMci.mciSendStringA(command, nil, 0, nil))
-	end)
-	return ok and result == 0
+	-- Disabled: this WinMM FFI call consistently raises a MoonLoader
+	-- coroutine-resume error on the user's runtime, even inside pcall.
+	-- Keep the video decoder independent and fail audio gracefully.
+	return false
 end
 local function stopVideoAudioMci()
 	videoAudioMciPending = {kind = "stop"}
@@ -368,12 +367,13 @@ local function startVideoAudioMci(path)
 	return true
 end
 local function processVideoAudioMciQueue()
-	if not videoAudioMciOk or not videoAudioMci then
-		videoAudioMciPending = nil
-		videoAudioMciVolumePending = false
-		videoAudioMciPath = nil
-		return
-	end
+	-- Audio bridge is intentionally disabled until a coroutine-safe backend
+	-- is available. Never call mciSendStringA from MoonLoader.
+	videoAudioMciPending = nil
+	videoAudioMciVolumePending = false
+	videoAudioMciPath = nil
+	return
+end
 	local pending = videoAudioMciPending
 	videoAudioMciPending = nil
 	if pending then
@@ -1333,9 +1333,11 @@ function main()
 			end
 		end
 		imgui.Process = show_main_window.v
-		-- Serialize WinMM/MCI calls on the main script coroutine.
 		processVideoAudioMciQueue()
-		-- TAB is handled in onWindowMessage.
+		-- Poll TAB here; the window callback deliberately does not consume it.
+		if wasKeyPressed(VK_TAB) and not isPauseMenuActive() and not sampIsChatInputActive() then
+			toggleScoreboard(not show_main_window.v)
+		end
 	end
 end
 
@@ -1359,20 +1361,8 @@ end
 
 local tabKeyDown = false
 function onWindowMessage(msg, wparam, lparam)
-	if wparam == VK_TAB then
-		if msg == 0x100 then -- WM_KEYDOWN
-			if not tabKeyDown then
-				tabKeyDown = true
-				if not isPauseMenuActive() and not sampIsChatInputActive() then
-					toggleScoreboard(not show_main_window.v)
-				end
-			end
-			consumeWindowMessage(true, false)
-		elseif msg == 0x101 then -- WM_KEYUP
-			tabKeyDown = false
-			consumeWindowMessage(true, false)
-		end
-	end
+	-- Do not consume TAB here: MoonLoader's wasKeyPressed polling in main()
+	-- owns the toggle, avoiding conflicts with SAMP input and tab_fix plugins.
 	if (msg == 0x100 or msg == 0x101) then
 		if (wparam == VK_ESCAPE and show_main_window.v) and not isPauseMenuActive() then
 			consumeWindowMessage(true, false)
@@ -2042,8 +2032,6 @@ end
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
 		stopVideoAudioMci()
-		-- Flush the queued stop before the script's main loop disappears.
-		processVideoAudioMciQueue()
 		if videoLibOk and videoPlayback.asyncHandle then
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
