@@ -863,7 +863,6 @@ function loadVideoBackground(path)
 		for _,fr in ipairs(videoPlayback.cacheFrames) do
 			local seg=math.floor(videoPlayback.decodedElapsed/VIDEO_SEGMENT_SECONDS)+1
 			videoPlayback.segmentFrameCounts[seg]=(videoPlayback.segmentFrameCounts[seg] or 0)+1
-			selfDummy=nil
 			videoPlayback.decodedElapsed=videoPlayback.decodedElapsed+(tonumber(fr.delay) or (1/30))
 		end
 		videoPlayback.cacheBytes=0
