@@ -380,7 +380,7 @@ local videoPlayback = {
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
-	prebufferReady = false, prebufferSeconds = 8,
+	prebufferReady = false, prebufferSeconds = 8, expectedDuration = 0,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -664,6 +664,11 @@ local function startVideoDiskCache(path)
 	-- Read duration from the actual MP4 before trusting a legacy cache.
 	-- The native helper opens metadata only and immediately releases its handle.
 	local sourceDuration = tonumber(videoLib.video_get_duration(path)) or 0
+	-- Tell the cache scheduler the real media length up front. For a 17-second
+	-- MP4, do not start playback after the old fixed 8-second threshold: cache
+	-- the complete 17 seconds first, then play from the saved frames smoothly.
+	videoPlayback.expectedDuration = sourceDuration > 0 and sourceDuration or 0
+	videoPlayback.prebufferSeconds = sourceDuration > 0 and sourceDuration or 8
 	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
@@ -817,6 +822,9 @@ function advanceVideoPlayback()
 			-- complete clip: that was the cause of short videos looping early.
 			local failed = finishState == -1
 			local expectedDuration = tonumber(videoLib.video_async_duration(videoPlayback.asyncHandle)) or 0
+			if expectedDuration <= 0 then
+				expectedDuration = tonumber(videoPlayback.expectedDuration) or 0
+			end
 			local cachedDuration = videoDiskBufferSeconds()
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
@@ -899,7 +907,13 @@ function loadVideoBackground(path)
 		return false
 	end
 	videoPlayback.asyncHandle = handle
-	if notf then notf.addNotification("Preparing an 8-second MP4 prebuffer. Playback starts when the buffer is ready.", 6) end
+	if notf then
+		local target = tonumber(videoPlayback.expectedDuration) or 0
+		local message = target > 0
+			and string.format("Detected MP4 duration: %.2f seconds. Caching the full video before playback.", target)
+			or "MP4 duration unavailable. Using the 8-second fallback prebuffer."
+		notf.addNotification(message, 6)
+	end
 	return true
 end
 
