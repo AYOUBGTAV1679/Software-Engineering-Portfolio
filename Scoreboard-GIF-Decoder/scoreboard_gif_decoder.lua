@@ -670,7 +670,7 @@ local function startVideoDiskCache(path)
 	-- MP4, do not start playback after the old fixed 8-second threshold: cache
 	-- the complete 17 seconds first, then play from the saved frames smoothly.
 	videoPlayback.expectedDuration = sourceDuration > 0 and sourceDuration or 0
-	videoPlayback.prebufferSeconds = sourceDuration > 0 and sourceDuration or 8
+	videoPlayback.prebufferSeconds = sourceDuration > 0 and math.min(sourceDuration, 8) or 8
 	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
