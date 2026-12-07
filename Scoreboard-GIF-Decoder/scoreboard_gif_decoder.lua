@@ -1385,7 +1385,8 @@ function imgui.OnDrawFrame()
 				end
 				imgui.PopStyleColor(2)
 			end
-			imgui.PopStyleVar()			imgui.Dummy(imgui.ImVec2(0, 2))
+			imgui.PopStyleVar()
+			imgui.Dummy(imgui.ImVec2(0, 2))
 
 			if settingsTab.v == 0 then
 				imgui.AlignTextToFramePadding()
