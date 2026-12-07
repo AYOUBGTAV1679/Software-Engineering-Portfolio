@@ -322,7 +322,7 @@ if ffiOk then
 		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
 		int   video_async_finished(void *handle);
 		void  video_async_close(void *handle);
-		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
+		int   video_rgba_to_png(const uint8_t *bgra, int width, int height, uint8_t *out_png, int capacity);
 	]]
 	videoLibOk, videoLib = pcall(ffi.load, "video_bridge.dll")
 end
@@ -376,7 +376,7 @@ end
 local videoPlayback = {
 	path = nil, asyncHandle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
-	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
+	rgbaBuffer = nil, pngBuffer = nil, pngCapacity = 0, ptsBuffer = nil,
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
@@ -504,8 +504,8 @@ local function restartAsyncVideo(now)
 	end
 	videoPlayback.asyncHandle = reopened
 	videoPlayback.width, videoPlayback.height = 0, 0
-	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.rgbaBuffer, videoPlayback.pngBuffer = nil, nil
+	videoPlayback.pngCapacity = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.loopPending = false
 	return true
@@ -524,7 +524,7 @@ local function prepareAsyncVideoBuffers()
 		videoPlayback.asyncHandle = nil
 		return false
 	end
-	if videoPlayback.rgbaBuffer and videoPlayback.bmpBuffer then return true end
+	if videoPlayback.rgbaBuffer and videoPlayback.pngBuffer then return true end
 
 	local width = tonumber(videoLib.video_async_width(videoPlayback.asyncHandle))
 	local height = tonumber(videoLib.video_async_height(videoPlayback.asyncHandle))
@@ -538,8 +538,8 @@ local function prepareAsyncVideoBuffers()
 	videoPlayback.width, videoPlayback.height = width, height
 	local rgbaBytes = width * height * 4
 	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
-	videoPlayback.bmpCapacity = 54 + rgbaBytes
-	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
+	videoPlayback.pngCapacity = rgbaBytes + 1024 * 1024
+	videoPlayback.pngBuffer = ffi.new("uint8_t[?]", videoPlayback.pngCapacity)
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	return true
 end
@@ -592,6 +592,7 @@ local function loadVideoDiskManifest(path, dir, expectedDuration)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
 	local ok, entry = pcall(function()
+		if f:read("*l") ~= "SWPNG2" then return nil end
 		local sourceSize = tonumber(f:read("*l"))
 		local width = tonumber(f:read("*l"))
 		local height = tonumber(f:read("*l"))
@@ -601,10 +602,10 @@ local function loadVideoDiskManifest(path, dir, expectedDuration)
 		local frames, totalBytes = {}, 0
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
-			local framePath = dir .. "frame" .. i .. ".bmp"
+			local framePath = dir .. "frame" .. i .. ".png"
 			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
-			if size < 54 then return nil end
+			if size < 64 then return nil end
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
 		end
@@ -631,6 +632,7 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	local f = io.open(tmpPath, "w")
 	if not f then return false end
 	local ok = pcall(function()
+		f:write("SWPNG2\n")
 		f:write(tostring(getFileSize(path) or 0), "\n")
 		f:write(tostring(width), "\n")
 		f:write(tostring(height), "\n")
@@ -644,12 +646,12 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	return os.rename(tmpPath, videoManifestPath(dir)) ~= nil
 end
 
-local function writeVideoDiskFrame(dir, index, bmp, bmpSize)
-	local finalPath = dir .. "frame" .. index .. ".bmp"
+local function writeVideoDiskFrame(dir, index, png, pngSize)
+	local finalPath = dir .. "frame" .. index .. ".png"
 	local tmpPath = finalPath .. ".tmp"
 	local f = io.open(tmpPath, "wb")
 	if not f then return false end
-	local ok = pcall(function() f:write(ffi.string(bmp, bmpSize)); f:flush() end)
+	local ok = pcall(function() f:write(ffi.string(png, pngSize)); f:flush() end)
 	f:close()
 	if not ok then os.remove(tmpPath); return false end
 	os.remove(finalPath)
@@ -786,17 +788,17 @@ function advanceVideoPlayback()
 			end
 			videoPlayback.lastPts = validPts and currentPts or nil
 			local newFrameDelay = 1 / 30
-			local bmp = videoPlayback.bmpBuffer
+			local png = videoPlayback.pngBuffer
 			local pngSize = videoLib.video_rgba_to_png(buf, videoPlayback.width,
-				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
+				videoPlayback.height, png, videoPlayback.pngCapacity)
 			if pngSize <= 0 then
 				videoPlayback.decodeErrorNotified = true
 			else
 				-- Keep every source-resolution frame in the persistent disk cache.
 				local index = #videoPlayback.diskFrames + 1
-				if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
-					videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-					table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = newFrameDelay})
+				if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, png, pngSize) then
+					videoPlayback.cacheBytes = videoPlayback.cacheBytes + pngSize
+					table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".png", delay = newFrameDelay})
 				else
 					videoPlayback.decodeErrorNotified = true
 					videoPlayback.cacheBuilding = false
@@ -881,8 +883,8 @@ function loadVideoBackground(path)
 	local cached = startVideoDiskCache(path)
 	videoPlayback.path = path
 	videoPlayback.width, videoPlayback.height = 0, 0
-	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.rgbaBuffer, videoPlayback.pngBuffer = nil, nil
+	videoPlayback.pngCapacity = 0
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
@@ -1097,9 +1099,9 @@ function loadCustomBackground()
 	videoPlayback.width = 0
 	videoPlayback.height = 0
 	videoPlayback.rgbaBuffer = nil
-	videoPlayback.bmpBuffer = nil
+	videoPlayback.pngBuffer = nil
 	videoPlayback.ptsBuffer = nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.pngCapacity = 0
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.loopPending = false
