@@ -310,10 +310,8 @@ local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
 local videoAudioMciOk, videoAudioMci = false, nil
 if ffiOk then
-	pcall(ffi.cdef, [[
-		unsigned int __stdcall mciSendStringA(const char *command, char *returnString, unsigned int returnLength, void *callback);
-	]])
-	videoAudioMciOk, videoAudioMci = pcall(ffi.load, "winmm")
+	-- MCI audio is disabled: WinMM calls are unsafe in this MoonLoader runtime.
+	videoAudioMciOk, videoAudioMci = false, nil
 	ffi.cdef[[
 		void *video_async_open(const char *path);
 		int   video_async_status(void *handle);
@@ -373,35 +371,6 @@ local function processVideoAudioMciQueue()
 	videoAudioMciVolumePending = false
 	videoAudioMciPath = nil
 	return
-end
-	local pending = videoAudioMciPending
-	videoAudioMciPending = nil
-	if pending then
-		-- Always close the old alias before opening a replacement.
-		sendVideoAudioMci("stop " .. videoAudioMciAlias)
-		sendVideoAudioMci("close " .. videoAudioMciAlias)
-		if pending.kind == "start" then
-			local safePath = tostring(pending.path):gsub('"', '')
-			local openCommand = 'open "' .. safePath .. '" type mpegvideo alias ' .. videoAudioMciAlias
-			if sendVideoAudioMci(openCommand) then
-				local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
-				sendVideoAudioMci("setaudio " .. videoAudioMciAlias .. " volume to " .. volume)
-				if not sendVideoAudioMci("play " .. videoAudioMciAlias .. " repeat") then
-					sendVideoAudioMci("close " .. videoAudioMciAlias)
-					videoAudioMciPath = nil
-				end
-			else
-				videoAudioMciPath = nil
-			end
-		end
-	end
-	if videoAudioMciVolumePending then
-		videoAudioMciVolumePending = false
-		if videoAudioMciPath then
-			local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
-			sendVideoAudioMci("setaudio " .. videoAudioMciAlias .. " volume to " .. volume)
-		end
-	end
 end
 
 local videoPlayback = {
