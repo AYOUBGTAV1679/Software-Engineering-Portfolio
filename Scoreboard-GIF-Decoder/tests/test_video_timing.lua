@@ -58,8 +58,8 @@ check("frame pacing does not accumulate decode/upload time", function()
 	near(VideoTiming.next_due(10.0, 10.01, 0.04), 10.04)
 end)
 
-check("late renderer resynchronizes instead of building a frame backlog", function()
-	near(VideoTiming.next_due(1.0, 2.0, 0.04), 2.04)
+check("late renderer preserves the source timeline instead of dropping elapsed video time", function()
+	near(VideoTiming.next_due(1.0, 2.0, 0.04), 1.04)
 end)
 
 check("first scheduled frame starts from current clock", function()
