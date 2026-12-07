@@ -858,13 +858,11 @@ function loadVideoBackground(path)
 	if videoPlayback.cacheFrames then
 		videoPlayback.cacheResumeSkip=#videoPlayback.cacheFrames.frames
 		videoPlayback.cacheFrames=videoPlayback.cacheFrames.frames
+		-- Resume decoding from the beginning so frame timing and segment
+		-- boundaries are reconstructed identically; already cached frames are
+		-- skipped by index, but still advance this timeline.
 		videoPlayback.decodedElapsed=0
 		videoPlayback.segmentFrameCounts={}
-		for _,fr in ipairs(videoPlayback.cacheFrames) do
-			local seg=math.floor(videoPlayback.decodedElapsed/VIDEO_SEGMENT_SECONDS)+1
-			videoPlayback.segmentFrameCounts[seg]=(videoPlayback.segmentFrameCounts[seg] or 0)+1
-			videoPlayback.decodedElapsed=videoPlayback.decodedElapsed+(tonumber(fr.delay) or (1/30))
-		end
 		videoPlayback.cacheBytes=0
 		for _,fr in ipairs(videoPlayback.cacheFrames) do
 			local f=io.open(fr.path,"rb")
