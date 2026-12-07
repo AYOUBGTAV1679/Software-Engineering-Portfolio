@@ -473,7 +473,7 @@ local function createVideoFrameTexture(bmp, bmpSize, frameSerial)
 	local frameFile = io.open(framePath, "wb")
 	if not frameFile then return nil, "could not create a temporary video frame file" end
 	local writeOk = pcall(function()
-		frameFile:write(ffi.string(png, pngSize))
+		frameFile:write(ffi.string(bmp, bmpSize))
 		frameFile:flush()
 	end)
 	local closeOk = pcall(function() frameFile:close() end)
