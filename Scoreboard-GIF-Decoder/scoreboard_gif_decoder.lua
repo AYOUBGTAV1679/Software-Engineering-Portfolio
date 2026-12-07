@@ -670,7 +670,7 @@ local function startVideoDiskCache(path)
 	-- MP4, do not start playback after the old fixed 8-second threshold: cache
 	-- the complete 17 seconds first, then play from the saved frames smoothly.
 	videoPlayback.expectedDuration = sourceDuration > 0 and sourceDuration or 0
-	videoPlayback.prebufferSeconds = sourceDuration > 0 and math.min(sourceDuration, 8) or 8
+	videoPlayback.prebufferSeconds = sourceDuration > 0 and sourceDuration or 8
 	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
@@ -764,12 +764,12 @@ function advanceVideoPlayback()
 	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
 
-	-- Wait for about eight seconds of decoded media before starting first play.
-	-- The prebuffer is disk-backed (not a huge multi-second RAM allocation).
-	-- Short clips start as soon as EOF finalizes their complete cache.
+	-- Do not start animation after a fixed time threshold. Wait until FFmpeg
+	-- reaches a clean EOF and the complete disk manifest is committed. This
+	-- prevents long videos from starting at 8 seconds and looping a partial cache.
 	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
 		if not videoPlayback.prebufferReady then
-			if videoPlayback.cacheReady or videoDiskBufferSeconds() >= videoPlayback.prebufferSeconds then
+			if videoPlayback.cacheReady then
 				videoPlayback.prebufferReady = true
 				videoPlayback.nextFrameDue = 0
 			else
