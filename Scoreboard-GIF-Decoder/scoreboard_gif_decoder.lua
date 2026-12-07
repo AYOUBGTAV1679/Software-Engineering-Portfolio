@@ -1744,7 +1744,14 @@ function imgui.OnDrawFrame()
 		imgui.SetNextWindowSize(imgui.ImVec2(w-x , h-y))
 		local servername = u8(sampGetCurrentServerName())
 		imgui.PushFont(sFont[tonumber(sizesFont[allset.set.fontSize + 1])])
-		imgui.Begin(servername, show_main_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoBringToFrontOnFocus + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar + (bTitlebar.v > 0 and imgui.WindowFlags.NoTitleBar or 0))
+		-- The settings panel overlaps the scoreboard on common game resolutions.
+		-- While it is open, make the scoreboard ignore mouse/keyboard input so
+		-- it cannot intercept clicks intended for the panel's tab buttons.
+		local scoreboardFlags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoBringToFrontOnFocus + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar + (bTitlebar.v > 0 and imgui.WindowFlags.NoTitleBar or 0)
+		if show_set_window.v then
+			scoreboardFlags = scoreboardFlags + imgui.WindowFlags.NoInputs
+		end
+		imgui.Begin(servername, show_main_window, scoreboardFlags)
 
 		if background and bgImage.v then
 			local size = imgui.GetWindowSize()
