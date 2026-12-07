@@ -44,6 +44,25 @@ jobs:
             Scoreboard-GIF-Decoder/video_bridge.c \
             $(pkg-config --cflags libavformat libavcodec libswscale)
 
+      - name: Build and exercise Linux FFmpeg bridge with a generated MP4
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_dir="${RUNNER_TEMP}/video-bridge-linux"
+          mkdir -p "$build_dir"
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared \
+            Scoreboard-GIF-Decoder/video_bridge.c \
+            -o "$build_dir/libvideo_bridge.so" \
+            $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale)
+          ffmpeg -hide_banner -loglevel error -f lavfi \
+            -i "testsrc=size=64x48:rate=30:duration=2" \
+            -an -c:v mpeg4 -pix_fmt yuv420p -y "$build_dir/fixture.mp4"
+          cc -std=c11 -O2 -Wall -Wextra -Werror \
+            Scoreboard-GIF-Decoder/tests/video_bridge_integration.c \
+            -L"$build_dir" -lvideo_bridge -Wl,-rpath,"$build_dir" \
+            -o "$build_dir/video-bridge-integration"
+          "$build_dir/video-bridge-integration" "$build_dir/fixture.mp4" 60
+
       - name: Parse all Lua project files
         shell: bash
         run: |
