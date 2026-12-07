@@ -1297,15 +1297,8 @@ function main()
 			end
 		end
 		imgui.Process = show_main_window.v
-		if wasKeyPressed(VK_TAB) and not isPauseMenuActive() then
-			if not show_main_window.v then
-				if not sampIsChatInputActive() then
-					toggleScoreboard(true)
-				end
-			else
-				toggleScoreboard(false)
-			end
-		end
+		-- TAB is handled in onWindowMessage so it cannot be consumed
+		-- before the polling loop sees it.
 	end
 end
 
@@ -1327,14 +1320,26 @@ function getLocalPlayerId()
 	return id
 end
 
+local tabKeyDown = false
 function onWindowMessage(msg, wparam, lparam)
-	if(msg == 0x100 or msg == 0x101) then
-		if wparam == VK_TAB then
+	if wparam == VK_TAB then
+		if msg == 0x100 then -- WM_KEYDOWN
+			if not tabKeyDown then
+				tabKeyDown = true
+				if not isPauseMenuActive() and not sampIsChatInputActive() then
+					toggleScoreboard(not show_main_window.v)
+				end
+			end
+			consumeWindowMessage(true, false)
+		elseif msg == 0x101 then -- WM_KEYUP
+			tabKeyDown = false
 			consumeWindowMessage(true, false)
 		end
-		if(wparam == VK_ESCAPE and show_main_window.v) and not isPauseMenuActive() then
+	end
+	if (msg == 0x100 or msg == 0x101) then
+		if (wparam == VK_ESCAPE and show_main_window.v) and not isPauseMenuActive() then
 			consumeWindowMessage(true, false)
-			if(msg == 0x101)then
+			if msg == 0x101 then
 				toggleScoreboard(false)
 			end
 		end
