@@ -537,6 +537,40 @@ static void write_u32_le(uint8_t *p, uint32_t value) {
     p[3] = (uint8_t)((value >> 24) & 0xff);
 }
 
+/* Encode decoded BGRA pixels into a compact standalone PNG frame. */
+API int video_rgba_to_png(const uint8_t *bgra, int width, int height,
+                          uint8_t *out_png, int out_capacity) {
+    if (!bgra || !out_png || width <= 0 || height <= 0
+        || (int64_t)width * height > VIDEO_MAX_PIXELS || out_capacity <= 0) return 0;
+    const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_PNG);
+    if (!codec) return 0;
+    AVCodecContext *ctx = avcodec_alloc_context3(codec);
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
+    int result = 0;
+    if (!ctx || !frame || !packet) goto cleanup;
+    ctx->width = width; ctx->height = height; ctx->pix_fmt = AV_PIX_FMT_RGB24;
+    ctx->time_base = (AVRational){1, 1}; ctx->compression_level = 6;
+    if (avcodec_open2(ctx, codec, NULL) < 0) goto cleanup;
+    frame->format = ctx->pix_fmt; frame->width = width; frame->height = height;
+    if (av_frame_get_buffer(frame, 32) < 0 || av_frame_make_writable(frame) < 0) goto cleanup;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t *src = bgra + (size_t)y * (size_t)width * 4;
+        uint8_t *dst = frame->data[0] + (size_t)y * (size_t)frame->linesize[0];
+        for (int x = 0; x < width; ++x) {
+            dst[x*3] = src[x*4+2]; dst[x*3+1] = src[x*4+1]; dst[x*3+2] = src[x*4];
+        }
+    }
+    if (avcodec_send_frame(ctx, frame) < 0 || avcodec_receive_packet(ctx, packet) < 0) goto cleanup;
+    if (packet->size <= 0 || packet->size > out_capacity) goto cleanup;
+    memcpy(out_png, packet->data, (size_t)packet->size); result = packet->size;
+cleanup:
+    if (packet) av_packet_free(&packet);
+    if (frame) av_frame_free(&frame);
+    if (ctx) avcodec_free_context(&ctx);
+    return result;
+}
+
 API int video_rgba_to_bmp(const uint8_t *rgba, int width, int height,
                           uint8_t *out_bmp, int out_capacity) {
     if (!rgba || !out_bmp || width <= 0 || height <= 0
