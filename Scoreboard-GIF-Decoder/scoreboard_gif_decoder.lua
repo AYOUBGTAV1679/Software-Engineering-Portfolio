@@ -841,9 +841,15 @@ function advanceVideoPlayback()
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
 			videoPlayback.eofReached = not failed
+			-- A clean FFmpeg EOF is authoritative: every decoded frame has been
+			-- drained from the worker queue. PTS-based duration can be shorter
+			-- than container duration (last-frame duration, edit lists, VFR and
+			-- stream start offsets), so it must not invalidate a clean decode.
+			-- Keep the duration comparison as diagnostics, not as a cache gate.
 			local durationTolerance = math.max(0.75, expectedDuration * 0.02)
 			local durationComplete = expectedDuration <= 0
 				or cachedDuration + durationTolerance >= expectedDuration
+				or (not failed and finishState == 1)
 			if videoPlayback.cacheBuilding and not failed and durationComplete
 				and finishVideoDiskCache() then
 				videoPlayback.prebufferReady = true
