@@ -36,7 +36,7 @@ jobs:
       - name: Install Lua 5.4
         run: |
           sudo apt-get update
-          sudo apt-get install --yes lua5.4 libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config
+          sudo apt-get install --yes lua5.4 ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev pkg-config
 
       - name: Syntax-check experimental FFmpeg bridge
         run: |
