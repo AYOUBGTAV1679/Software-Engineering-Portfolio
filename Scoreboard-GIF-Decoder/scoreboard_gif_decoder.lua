@@ -626,7 +626,11 @@ function advanceVideoPlayback()
 	if not videoLibOk or isNullVideoHandle(videoPlayback.handle) then return end
 	if videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
-	if now < videoPlayback.nextFrameDue then return end
+	-- During the initial cache pass, decode as quickly as the game loop and
+	-- bounded disk queue allow. Presentation timing is applied only after EOF,
+	-- when playback starts from the completed on-disk frame sequence.
+	if videoPlayback.cacheFinalizeRequested then return end
+	if not videoPlayback.cacheRecording and now < videoPlayback.nextFrameDue then return end
 
 	local bufSize = videoPlayback.width * videoPlayback.height * 4
 	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
@@ -654,6 +658,10 @@ function advanceVideoPlayback()
 		if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
 			videoPlayback.cacheFinalizeRequested=true
 			videoPlayback.cacheRecording=false
+			-- Do not rewind or expose a partially decoded video. The cache writer
+			-- will publish manifest.txt only after every frame is safely written;
+			-- diskEntry then switches the renderer to GIF-like timed playback.
+			return
 		end
 		-- Rewind the existing FFmpeg contexts first. This avoids reopening the
 		-- file and rebuilding the decoder at every loop boundary. Fall back to
@@ -750,6 +758,14 @@ function advanceVideoPlayback()
 				delay=frameDelay,data=ffi.string(bmp,bytes)
 			}
 		end
+	end
+
+	-- The first pass is decode-and-cache only. Rendering every decoded frame
+	-- here made the video appear to stutter while the BMP writer competed with
+	-- texture uploads. Start presentation only after EOF and manifest publish.
+	if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
+		videoPlayback.nextFrameDue = now
+		return
 	end
 
 	-- Try the in-memory API first. Wrapper builds differ in the exported
