@@ -929,7 +929,7 @@ function loadVideoBackground(path)
 		local target = tonumber(videoPlayback.expectedDuration) or 0
 		local message = target > 0
 			and string.format("Detected MP4 duration: %.2f seconds. Caching the full video before playback.", target)
-			or "MP4 duration unavailable. Using the 8-second fallback prebuffer."
+			or "MP4 duration unavailable. Waiting for FFmpeg to finish decoding the complete video."
 		notf.addNotification(message, 6)
 	end
 	return true
