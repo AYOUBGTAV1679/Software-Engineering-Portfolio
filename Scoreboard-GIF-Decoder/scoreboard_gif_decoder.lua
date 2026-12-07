@@ -354,6 +354,39 @@ local function videoCacheDirectory(path)
  if not doesDirectoryExist(dir) then createDirectory(dir) end
  return dir
 end
+
+-- MP4 is decoded in full, then its cached frames are grouped into GIF-like
+-- segments of approximately eight seconds. A frame is never split or dropped:
+-- the segment boundary is placed before the first frame whose start time is
+-- at or beyond the eight-second boundary.
+local VIDEO_SEGMENT_SECONDS = 8
+local function videoSegmentPath(dir, segmentIndex, frameIndex)
+ local segmentDir=dir..string.format("segment%03d\\",segmentIndex)
+ if not doesDirectoryExist(segmentDir) then createDirectory(segmentDir) end
+ return segmentDir..string.format("frame%06d.bmp",frameIndex)
+end
+local function videoFrameSegmentMap(frames)
+ local map={}
+ local elapsed=0
+ local segmentIndex=1
+ local segmentFrame=0
+ for i,fr in ipairs(frames or {}) do
+  if elapsed >= VIDEO_SEGMENT_SECONDS then
+   segmentIndex=math.floor(elapsed/VIDEO_SEGMENT_SECONDS)+1
+   segmentFrame=0
+  end
+  segmentFrame=segmentFrame+1
+  map[i]={segment=segmentIndex,frame=segmentFrame}
+  elapsed=elapsed+(tonumber(fr.delay) or (1/30))
+ end
+ return map
+end
+local function videoFramePathForIndex(dir, segment, localFrame, legacyIndex)
+ local segmented=videoSegmentPath(dir,segment,localFrame)
+ if doesFileExist(segmented) then return segmented end
+ -- Read old cache layouts so users do not lose previously cached videos.
+ return dir..string.format("frame%06d.bmp",legacyIndex)
+end
 -- Cache files are journaled after EACH completed BMP write. A partial journal
 -- is deliberately separate from manifest.txt: only EOF promotes it to complete.
 local function videoReadCacheIndex(path, dir, fileName)
@@ -363,16 +396,24 @@ local function videoReadCacheIndex(path, dir, fileName)
   local h=tonumber(f:read("*l")); local count=tonumber(f:read("*l"))
   if sourceSize~=videoSourceSize(path) or not validVideoDimensions(w,h)
     or not count or count<1 or count>100000 then return nil end
-  local frames={}
+  local delays={}
   for i=1,count do
    local delay=tonumber(f:read("*l"))
-   local fp=dir..string.format("frame%06d.bmp",i)
+   if not delay or delay<=0 then return nil end
+   delays[i]={delay=delay}
+  end
+  local segmentMap=videoFrameSegmentMap(delays)
+  local frames={}
+  for i=1,count do
+   local location=segmentMap[i]
+   local fp=videoFramePathForIndex(dir,location.segment,location.frame,i)
    local sf=io.open(fp,"rb"); local size,signature
    if sf then size=sf:seek("end"); signature=sf:read(2); sf:close() end
-   if not delay or delay<=0 or not size or size<54 or signature~="BM" then return nil end
-   frames[i]={path=fp,delay=delay,texture=nil}
+   if not size or size<54 or signature~="BM" then return nil end
+   frames[i]={path=fp,delay=delays[i].delay,texture=nil,
+    segment=location.segment,segmentFrame=location.frame}
   end
-  return {frames=frames,w=w,h=h,cacheDir=dir}
+  return {frames=frames,w=w,h=h,cacheDir=dir,segments=segmentMap}
  end)
  f:close()
  if ok then return entry end
@@ -444,7 +485,7 @@ local function videoStartCacheWriter()
      videoPlayback.cacheQueueHead=head
     end
     if item and not videoPlayback.cacheFailed then
-     local fp=cacheDir..string.format("frame%06d.bmp",item.index)
+     local fp=videoSegmentPath(cacheDir,item.segment or 1,item.segmentFrame or item.index)
      local out=io.open(fp,"wb")
      local ok=false
      if out then
@@ -696,17 +737,18 @@ function advanceVideoPlayback()
 	if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
 		local n=(videoPlayback.decodedFrameCount or 0)+1
 		videoPlayback.decodedFrameCount=n
+		local elapsed=videoPlayback.decodedElapsed or 0
+		local segmentIndex=math.floor(elapsed/VIDEO_SEGMENT_SECONDS)+1
+		local segmentFrame=(videoPlayback.segmentFrameCounts[segmentIndex] or 0)+1
+		videoPlayback.segmentFrameCounts[segmentIndex]=segmentFrame
+		videoPlayback.decodedElapsed=elapsed+frameDelay
 		if n>(videoPlayback.cacheResumeSkip or 0) then
-			local pending=(videoPlayback.cacheQueueTail or 0)-(videoPlayback.cacheQueueHead or 1)+1
-			if pending>=6 then
-				-- Do not let a slow disk create unbounded memory pressure.
-				videoPlayback.cacheFailed=true
-				videoPlayback.cacheRecording=false
-			else
-				local bytes=tonumber(bmpSize)
-				videoPlayback.cacheQueueTail=(videoPlayback.cacheQueueTail or 0)+1
-				videoPlayback.cacheQueue[videoPlayback.cacheQueueTail]={index=n,delay=frameDelay,data=ffi.string(bmp,bytes)}
-			end
+			local bytes=tonumber(bmpSize)
+			videoPlayback.cacheQueueTail=(videoPlayback.cacheQueueTail or 0)+1
+			videoPlayback.cacheQueue[videoPlayback.cacheQueueTail]={
+				index=n,segment=segmentIndex,segmentFrame=segmentFrame,
+				delay=frameDelay,data=ffi.string(bmp,bytes)
+			}
 		end
 	end
 
@@ -816,6 +858,14 @@ function loadVideoBackground(path)
 	if videoPlayback.cacheFrames then
 		videoPlayback.cacheResumeSkip=#videoPlayback.cacheFrames.frames
 		videoPlayback.cacheFrames=videoPlayback.cacheFrames.frames
+		videoPlayback.decodedElapsed=0
+		videoPlayback.segmentFrameCounts={}
+		for _,fr in ipairs(videoPlayback.cacheFrames) do
+			local seg=math.floor(videoPlayback.decodedElapsed/VIDEO_SEGMENT_SECONDS)+1
+			videoPlayback.segmentFrameCounts[seg]=(videoPlayback.segmentFrameCounts[seg] or 0)+1
+			selfDummy=nil
+			videoPlayback.decodedElapsed=videoPlayback.decodedElapsed+(tonumber(fr.delay) or (1/30))
+		end
 		videoPlayback.cacheBytes=0
 		for _,fr in ipairs(videoPlayback.cacheFrames) do
 			local f=io.open(fr.path,"rb")
@@ -825,6 +875,8 @@ function loadVideoBackground(path)
 		videoPlayback.cacheFrames={}
 		videoPlayback.cacheResumeSkip=0
 		videoPlayback.cacheBytes=0
+		videoPlayback.decodedElapsed=0
+		videoPlayback.segmentFrameCounts={}
 	end
 	videoPlayback.cacheFailed=false
 	videoPlayback.decodedFrameCount=0
