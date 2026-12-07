@@ -2042,6 +2042,8 @@ end
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
 		stopVideoAudioMci()
+		-- Flush the queued stop before the script's main loop disappears.
+		processVideoAudioMciQueue()
 		if videoLibOk and videoPlayback.asyncHandle then
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil
