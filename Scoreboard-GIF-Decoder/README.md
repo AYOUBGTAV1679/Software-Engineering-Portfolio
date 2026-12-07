@@ -22,7 +22,7 @@ The Lua decoder handles:
 - Frame transparency, composition, and disposal handling.
 - Frame timing and playback independent of the host's render callback rate, using elapsed host time rather than Lua's process-CPU clock.
 - An on-disk cache of decoded frames and a manifest so repeat loads can reuse prior work.
-- MP4 frames are cached as full-resolution BMP files without an artificial cache-size cap; the cache is removed when the game exits normally and retained across script reloads.
+- MP4 playback uses a decode-first pipeline: the entire source is decoded to a persistent BMP frame cache before the first frame is presented. Frames are grouped into approximately eight-second segment folders without dropping frames; the manifest is published only after all queued frame writes complete. The cache is retained across game exits and script reloads for immediate replay on later loads.
 
 This pipeline performs the parsing and decompression itself instead of delegating GIF decoding to a system image library.
 
@@ -46,14 +46,14 @@ The test suite exercises both accepted GIF signatures and the malformed-input bo
 
 `video_bridge.c` contains an optional FFmpeg-based native bridge for MP4 frame decoding. It checks dimensions before allocating its RGBA buffer, validates allocation and image-layout operations, refreshes the scaler for the decoded pixel format, drains delayed decoder frames, and flushes the decoder at end-of-stream. The native bridge also exposes an RGBA-to-BMP conversion helper so the Lua wrapper can use MoonLoader ImGui's documented `CreateTextureFromMemory(address, size)` API instead of the previously incorrect placeholder `CreateTextureFromRawBytes` call.
 
-The Windows build workflow targets **32-bit x86**, matching the usual 32-bit MoonLoader process, and packages the bridge DLL with the FFmpeg runtime DLLs. The workflow must complete successfully before a downloadable package exists. A successful DLL build alone does not prove MP4 playback works in GTA: San Andreas; the exact MoonLoader/ImGui installation still needs an in-game test with a sample MP4. The wrapper validates initial and reopened handles, checks frame dimensions against the 4,000,000-pixel limit, avoids retrying a failed decode on every render frame, and uses presentation-timestamp differences for pacing when usable (with a 30fps fallback). The timestamp calculation has a pure-Lua regression test, but native playback and texture upload have not yet been verified in-game. GIF decoding remains the dependable media path until that runtime test passes.
+The Windows build workflow targets **32-bit x86**, matching the usual 32-bit MoonLoader process, and packages the bridge DLL with the FFmpeg runtime DLLs. The latest recorded Windows workflow build completed successfully and produced the package. A successful DLL build alone does not prove MP4 playback works in GTA: San Andreas; the exact MoonLoader/ImGui installation still needs an in-game test with a sample MP4. The wrapper validates initial and reopened handles, checks frame dimensions against the 4,000,000-pixel limit, avoids retrying a failed decode on every render frame, and uses presentation-timestamp differences for pacing when usable (with a 30fps fallback). The timestamp calculation has a pure-Lua regression test, but native playback and texture upload have not yet been verified in-game. GIF decoding remains the dependable media path until that runtime test passes.
 
 ## Tech Stack
 
 - Lua for the MoonLoader script and standalone GIF decoder core
 - LuaJIT FFI for the optional, experimental native-video integration
 - ImGui for the scoreboard and texture display
-- C and FFmpeg for the optional native bridge; CI checks C syntax against Linux FFmpeg headers, but a Windows DLL build and runtime verification remain outstanding
+- C and FFmpeg for the optional native bridge; CI checks C syntax against Linux FFmpeg headers and builds the Windows x86 DLL package; runtime verification in GTA SA remains outstanding
 - Lua 5.4 for the standalone decoder and timing regression suites
 
 ## How to Use / Installation
