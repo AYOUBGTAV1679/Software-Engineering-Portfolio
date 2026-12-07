@@ -589,6 +589,20 @@ function advanceVideoPlayback()
 
 	local bufSize = videoPlayback.width * videoPlayback.height * 4
 	if not videoPlayback.rgbaBuffer or not videoPlayback.bmpBuffer or not videoPlayback.ptsBuffer then return end
+	-- Apply backpressure instead of abandoning the disk cache when storage
+	-- cannot keep up. The old behavior marked the cache as failed as soon as
+	-- the six-frame queue filled (often near the end of longer videos), leaving
+	-- the final seconds out of the saved clip. Wait for the writer to drain a
+	-- slot before decoding another frame; this keeps memory bounded and ensures
+	-- every decoded frame is queued in order.
+	if videoPlayback.cacheRecording and not videoPlayback.cacheFailed then
+		local pending = (videoPlayback.cacheQueueTail or 0) - (videoPlayback.cacheQueueHead or 1) + 1
+		if pending >= 6 then
+			videoPlayback.nextFrameDue = now + 0.005
+			return
+		end
+	end
+
 	local buf = videoPlayback.rgbaBuffer
 	local pts = videoPlayback.ptsBuffer
 	local result = videoLib.video_get_frame(videoPlayback.handle, buf, pts)
