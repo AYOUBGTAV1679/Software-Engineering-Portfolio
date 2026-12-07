@@ -46,6 +46,7 @@ local allset = inicfg.load({
 		customImgCycle = 0,
 		customImgCycleInterval = 5,
 		videoAudioEnabled = 1,
+		videoAudioVolume = 70,
 		imageOpacity = 100
 	},
 	cheat = {}
@@ -56,6 +57,10 @@ end
 if allset.set.videoAudioEnabled == nil then
 	allset.set.videoAudioEnabled = 1
 end
+if allset.set.videoAudioVolume == nil then
+	allset.set.videoAudioVolume = 70
+end
+allset.set.videoAudioVolume = math.max(0, math.min(100, tonumber(allset.set.videoAudioVolume) or 70))
 -- Title bar is locked to "Custom text" and Nickname view is locked to "Colored name".
 -- These are no longer user-changeable, so any old saved value is forced back to the fixed one.
 allset.set.titlebar = 1
@@ -338,6 +343,13 @@ local function stopVideoAudioMci()
 	end
 	videoAudioMciPath = nil
 end
+local function applyVideoAudioMciVolume()
+	if not videoAudioMciOk or not videoAudioMci then return false end
+	local volume = math.floor((tonumber(allset.set.videoAudioVolume) or 70) * 10)
+	local result = -1
+	pcall(function() result = tonumber(videoAudioMci.mciSendStringA("setaudio " .. videoAudioMciAlias .. " volume to " .. volume, nil, 0, nil)) end)
+	return result == 0
+end
 local function startVideoAudioMci(path)
 	stopVideoAudioMci()
 	if not videoAudioMciOk or not videoAudioMci or allset.set.videoAudioEnabled ~= 1 or not isVideoPath(path) then return false end
@@ -346,6 +358,8 @@ local function startVideoAudioMci(path)
 	local openResult = -1
 	pcall(function() openResult = tonumber(videoAudioMci.mciSendStringA(openCommand, nil, 0, nil)) end)
 	if openResult ~= 0 then return false end
+	-- MCI volume scale is 0..1000; user-facing setting is 0..100 percent.
+	applyVideoAudioMciVolume()
 	local playResult = -1
 	pcall(function() playResult = tonumber(videoAudioMci.mciSendStringA("play " .. videoAudioMciAlias .. " repeat", nil, 0, nil)) end)
 	if playResult ~= 0 then stopVideoAudioMci(); return false end
@@ -1622,6 +1636,21 @@ function imgui.OnDrawFrame()
 						end
 					end
 					if not videoAudioMciOk then imgui.TextDisabled("Windows audio playback bridge unavailable.") end
+					imgui.AlignTextToFramePadding()
+					imgui.Text("Video volume:")
+					imgui.SameLine()
+					imgui.PushItemWidth(150)
+					local audioVolume = imgui.ImInt(math.floor(tonumber(allset.set.videoAudioVolume) or 70))
+					if imgui.SliderInt("##videoAudioVolume", audioVolume, 0, 100) then
+						allset.set.videoAudioVolume = audioVolume.v
+						inicfg.save(allset, "SW-Scoreboard-Pro")
+						if allset.set.videoAudioEnabled == 1 and videoAudioMciPath == allset.set.customImgPath then
+							applyVideoAudioMciVolume()
+						end
+					end
+					imgui.PopItemWidth()
+					imgui.SameLine()
+					imgui.Text(tostring(allset.set.videoAudioVolume) .. "%")
 					imgui.Text('Selected video:')
 					imgui.TextWrapped(allset.set.customImgPath)
 					if videoLibOk then
