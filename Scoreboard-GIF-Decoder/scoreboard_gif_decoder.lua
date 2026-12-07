@@ -45,6 +45,8 @@ local allset = inicfg.load({
 		customImgList = "",
 		customImgCycle = 0,
 		customImgCycleInterval = 5,
+		videoAudioEnabled = 1,
+		videoAudioVolume = 70,
 		imageOpacity = 100
 	},
 	cheat = {}
@@ -52,6 +54,13 @@ local allset = inicfg.load({
 if allset.set.imageOpacity == nil then
 	allset.set.imageOpacity = 100
 end
+if allset.set.videoAudioEnabled == nil then
+	allset.set.videoAudioEnabled = 1
+end
+if allset.set.videoAudioVolume == nil then
+	allset.set.videoAudioVolume = 70
+end
+allset.set.videoAudioVolume = math.max(0, math.min(100, tonumber(allset.set.videoAudioVolume) or 70))
 -- Title bar is locked to "Custom text" and Nickname view is locked to "Colored name".
 -- These are no longer user-changeable, so any old saved value is forced back to the fixed one.
 allset.set.titlebar = 1
@@ -147,6 +156,7 @@ end
 local ToScreen = convertGameScreenCoordsToWindowScreenCoords
 local show_main_window = imgui.ImBool(false)
 local show_set_window = imgui.ImBool(false)
+local settingsPanelNeedsFocus = false
 local searchBuf = imgui.ImBuffer(256)
 local createThemBuf = imgui.ImBuffer(32)
 local playerCount = 0
@@ -298,16 +308,21 @@ end
 local VideoTiming = require 'video_timing'
 local VideoFrameCache = require 'video_frame_cache'
 local videoLibOk, videoLib = false, nil
+local videoAudioMciOk, videoAudioMci = false, nil
 if ffiOk then
+	-- MCI audio is disabled: WinMM calls are unsafe in this MoonLoader runtime.
+	videoAudioMciOk, videoAudioMci = false, nil
 	ffi.cdef[[
 		void *video_async_open(const char *path);
 		int   video_async_status(void *handle);
 		int   video_async_width(void *handle);
 		int   video_async_height(void *handle);
+		double video_async_duration(void *handle);
+		double video_get_duration(const char *path);
 		int   video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts);
 		int   video_async_finished(void *handle);
 		void  video_async_close(void *handle);
-		int   video_rgba_to_bmp(const uint8_t *rgba, int width, int height, uint8_t *out_bmp, int capacity);
+		int   video_rgba_to_png(const uint8_t *bgra, int width, int height, uint8_t *out_png, int capacity);
 	]]
 	videoLibOk, videoLib = pcall(ffi.load, "video_bridge.dll")
 end
@@ -316,14 +331,56 @@ local function isVideoPath(path)
 	return path ~= nil and path:lower():match("%.mp4$") ~= nil
 end
 
+-- Optional Windows MCI audio playback, separate from FFmpeg's video decoder.
+-- Codec/container support depends on the Windows media stack installed on the PC.
+local videoAudioMciAlias = "sw_scoreboard_video_audio"
+local videoAudioMciPath = nil
+-- MCI is driven only from the script's main MoonLoader loop. Calling WinMM
+-- from the startup lua_thread / ImGui callbacks could race MoonLoader's
+-- coroutine scheduler and produce "cannot resume non-suspended coroutine".
+local videoAudioMciPending = nil
+local videoAudioMciVolumePending = false
+local function sendVideoAudioMci(command)
+	-- Disabled: this WinMM FFI call consistently raises a MoonLoader
+	-- coroutine-resume error on the user's runtime, even inside pcall.
+	-- Keep the video decoder independent and fail audio gracefully.
+	return false
+end
+local function stopVideoAudioMci()
+	videoAudioMciPending = {kind = "stop"}
+	videoAudioMciPath = nil
+end
+local function applyVideoAudioMciVolume()
+	if not videoAudioMciOk or not videoAudioMci then return false end
+	videoAudioMciVolumePending = true
+	return true
+end
+local function startVideoAudioMci(path)
+	if not videoAudioMciOk or not videoAudioMci or allset.set.videoAudioEnabled ~= 1 or not isVideoPath(path) then
+		stopVideoAudioMci()
+		return false
+	end
+	videoAudioMciPending = {kind = "start", path = tostring(path)}
+	videoAudioMciPath = tostring(path)
+	return true
+end
+local function processVideoAudioMciQueue()
+	-- Audio bridge is intentionally disabled until a coroutine-safe backend
+	-- is available. Never call mciSendStringA from MoonLoader.
+	videoAudioMciPending = nil
+	videoAudioMciVolumePending = false
+	videoAudioMciPath = nil
+	return
+end
+
 local videoPlayback = {
 	path = nil, asyncHandle = nil, width = 0, height = 0,
 	nextFrameDue = 0, texture = nil, lastPts = nil,
-	rgbaBuffer = nil, bmpBuffer = nil, bmpCapacity = 0, ptsBuffer = nil,
+	rgbaBuffer = nil, pngBuffer = nil, pngCapacity = 0, ptsBuffer = nil,
 	cache = VideoFrameCache.new(4), loopPending = false, frameSerial = 0,
 	diskFrames = nil, diskFrameIndex = 1, diskCacheDir = nil,
 	cacheBuilding = false, cacheReady = false, cacheBytes = 0, cacheSourceSize = 0,
-	cacheLimitReached = false,
+	prebufferReady = false, prebufferSeconds = 8, expectedDuration = 0,
 }
 local videoTextureApiOk = type(imgui.CreateTextureFromFile) == "function" or type(imgui.CreateTextureFromMemory) == "function"
 local videoFramePrefix = themsDir .. "\\video-frame-cache-"
@@ -358,6 +415,47 @@ local function releaseVideoDiskTextures()
 		releaseVideoTexture(videoPlayback.texture)
 	end
 	videoPlayback.texture = nil
+	videoPlayback.displayedFrame = nil
+end
+
+-- Keep only the currently displayed MP4 texture on the GPU. The previous
+-- implementation retained one full-resolution GPU texture for every decoded
+-- frame, so a 14-second 30 FPS clip could accumulate hundreds of textures.
+local function activateCachedVideoFrame(frame, now)
+	if not frame then return false end
+	if frame == videoPlayback.displayedFrame and frame.texture then
+		videoPlayback.texture = frame.texture
+		customBackground = frame.texture
+		return true
+	end
+
+	local texture = frame.texture
+	if not texture then
+		local ok, created = pcall(imgui.CreateTextureFromFile, frame.path)
+		if not ok or not created then
+			videoPlayback.nextFrameDue = now + 0.5
+			if not videoPlayback.errorNotified then
+				videoPlayback.errorNotified = true
+				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
+			end
+			return false
+		end
+		texture = created
+	end
+
+	local previous = videoPlayback.displayedFrame
+	frame.texture = texture
+	videoPlayback.displayedFrame = frame
+	videoPlayback.texture = texture
+	customBackground = texture
+
+	-- Release only after the replacement texture was created successfully,
+	-- avoiding a blank background if the next frame cannot be uploaded.
+	if previous and previous ~= frame and previous.texture then
+		releaseVideoTexture(previous.texture)
+		previous.texture = nil
+	end
+	return true
 end
 
 -- Prefer the ImGui memory loader when the installed wrapper exposes it.
@@ -406,8 +504,8 @@ local function restartAsyncVideo(now)
 	end
 	videoPlayback.asyncHandle = reopened
 	videoPlayback.width, videoPlayback.height = 0, 0
-	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.rgbaBuffer, videoPlayback.pngBuffer = nil, nil
+	videoPlayback.pngCapacity = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.loopPending = false
 	return true
@@ -426,7 +524,7 @@ local function prepareAsyncVideoBuffers()
 		videoPlayback.asyncHandle = nil
 		return false
 	end
-	if videoPlayback.rgbaBuffer and videoPlayback.bmpBuffer then return true end
+	if videoPlayback.rgbaBuffer and videoPlayback.pngBuffer then return true end
 
 	local width = tonumber(videoLib.video_async_width(videoPlayback.asyncHandle))
 	local height = tonumber(videoLib.video_async_height(videoPlayback.asyncHandle))
@@ -440,8 +538,8 @@ local function prepareAsyncVideoBuffers()
 	videoPlayback.width, videoPlayback.height = width, height
 	local rgbaBytes = width * height * 4
 	videoPlayback.rgbaBuffer = ffi.new("uint8_t[?]", rgbaBytes)
-	videoPlayback.bmpCapacity = 54 + rgbaBytes
-	videoPlayback.bmpBuffer = ffi.new("uint8_t[?]", videoPlayback.bmpCapacity)
+	videoPlayback.pngCapacity = rgbaBytes + 1024 * 1024
+	videoPlayback.pngBuffer = ffi.new("uint8_t[?]", videoPlayback.pngCapacity)
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	return true
 end
@@ -450,7 +548,7 @@ end
 -- only polls a bounded RGBA queue, converts one ready frame and uploads its
 -- ImGui texture; all ImGui calls remain on MoonLoader's main thread.
 -- MP4 now follows the same persistent frame-cache contract as GIF:
--- decoded frames are written as BMP files, then a GIF-compatible manifest
+-- decoded frames are written as compressed PNG files, then a GIF-compatible manifest
 -- (source size, dimensions, frame count, per-frame delays) makes the cache reusable.
 local videoDiskCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
 -- Video frames are temporary session data; no artificial disk-cache size cap.
@@ -490,10 +588,11 @@ local function getFileSize(path)
 	return size
 end
 
-local function loadVideoDiskManifest(path, dir)
+local function loadVideoDiskManifest(path, dir, expectedDuration)
 	local f = io.open(videoManifestPath(dir), "r")
 	if not f then return nil end
 	local ok, entry = pcall(function()
+		if f:read("*l") ~= "SWPNG2" then return nil end
 		local sourceSize = tonumber(f:read("*l"))
 		local width = tonumber(f:read("*l"))
 		local height = tonumber(f:read("*l"))
@@ -503,12 +602,10 @@ local function loadVideoDiskManifest(path, dir)
 		local frames, totalBytes = {}, 0
 		for i = 1, count do
 			local delay = tonumber(f:read("*l"))
-			local framePath = dir .. "frame" .. i .. ".bmp"
-			-- Preserve real variable-frame-rate timing. Only reject clearly
-			-- corrupt or implausibly long manifest values; do not force every
-			-- legitimate frame interval below an arbitrary 250 ms ceiling.
+			local framePath = dir .. "frame" .. i .. ".png"
 			if not delay or delay <= 0 or delay > 10 or not doesFileExist(framePath) then return nil end
 			local size = getFileSize(framePath) or 0
+			if size < 64 then return nil end
 			totalBytes = totalBytes + size
 			frames[i] = {path = framePath, delay = delay}
 		end
@@ -517,6 +614,16 @@ local function loadVideoDiskManifest(path, dir)
 	f:close()
 	if not ok or not entry then return nil end
 	for _, frame in ipairs(entry.frames) do entry.totalDuration = entry.totalDuration + frame.delay end
+
+	-- Old manifests only recorded source size. A partial cache can therefore
+	-- look valid even when it contains (for example) 14 seconds of a longer MP4.
+	-- Compare its accumulated frame time with FFmpeg's current source duration.
+	if expectedDuration and expectedDuration > 0 then
+		local tolerance = math.max(0.75, expectedDuration * 0.02)
+		if entry.totalDuration + tolerance < expectedDuration then
+			return nil
+		end
+	end
 	return entry
 end
 
@@ -525,6 +632,7 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	local f = io.open(tmpPath, "w")
 	if not f then return false end
 	local ok = pcall(function()
+		f:write("SWPNG2\n")
 		f:write(tostring(getFileSize(path) or 0), "\n")
 		f:write(tostring(width), "\n")
 		f:write(tostring(height), "\n")
@@ -538,12 +646,12 @@ local function saveVideoDiskManifest(path, dir, frames, width, height)
 	return os.rename(tmpPath, videoManifestPath(dir)) ~= nil
 end
 
-local function writeVideoDiskFrame(dir, index, bmp, bmpSize)
-	local finalPath = dir .. "frame" .. index .. ".bmp"
+local function writeVideoDiskFrame(dir, index, png, pngSize)
+	local finalPath = dir .. "frame" .. index .. ".png"
 	local tmpPath = finalPath .. ".tmp"
 	local f = io.open(tmpPath, "wb")
 	if not f then return false end
-	local ok = pcall(function() f:write(ffi.string(bmp, bmpSize)); f:flush() end)
+	local ok = pcall(function() f:write(ffi.string(png, pngSize)); f:flush() end)
 	f:close()
 	if not ok then os.remove(tmpPath); return false end
 	os.remove(finalPath)
@@ -555,24 +663,42 @@ local function startVideoDiskCache(path)
 	gifEnsureDir("moonloader\\resource\\SW-Scoreboard-Pro")
 	gifEnsureDir(videoDiskCacheRoot)
 	gifEnsureDir(dir)
-	local cached = loadVideoDiskManifest(path, dir)
+	-- Read duration from the actual MP4 before trusting a legacy cache.
+	-- The native helper opens metadata only and immediately releases its handle.
+	local sourceDuration = tonumber(videoLib.video_get_duration(path)) or 0
+	-- Tell the cache scheduler the real media length up front. For a 17-second
+	-- MP4, do not start playback after the old fixed 8-second threshold: cache
+	-- the complete 17 seconds first, then play from the saved frames smoothly.
+	videoPlayback.expectedDuration = sourceDuration > 0 and sourceDuration or 0
+	videoPlayback.prebufferSeconds = sourceDuration > 0 and sourceDuration or 8
+	local cached = loadVideoDiskManifest(path, dir, sourceDuration)
 	if cached then
 		videoPlayback.diskFrames = cached.frames
 		videoPlayback.width, videoPlayback.height = cached.width, cached.height
 		videoPlayback.diskFrameIndex = 1
 		videoPlayback.cacheBuilding = false
 		videoPlayback.cacheReady = true
+		videoPlayback.prebufferReady = true
 		videoPlayback.nextFrameDue = 0
 		return true
 	end
 	os.remove(videoManifestPath(dir))
+	-- Remove legacy uncompressed BMP frames after rejecting the old manifest.
+	-- Otherwise switching to PNG would leave the old multi-gigabyte cache behind.
+	for legacyIndex = 1, 100000 do
+		local legacyPath = dir .. "frame" .. legacyIndex .. ".bmp"
+		if doesFileExist(legacyPath) then
+			pcall(os.remove, legacyPath)
+		elseif legacyIndex > 1 then
+			break
+		end
+	end
 	videoPlayback.diskCacheDir = dir
 	videoPlayback.diskFrames = {}
 	videoPlayback.diskFrameIndex = 1
 	videoPlayback.cacheBuilding = true
 	videoPlayback.cacheReady = false
 	videoPlayback.cacheBytes = 0
-	videoPlayback.cacheLimitReached = false
 	videoPlayback.cacheSourceSize = getFileSize(path) or 0
 	return false
 end
@@ -586,7 +712,7 @@ local function finishVideoDiskCache()
 	videoPlayback.cacheReady = true
 	videoPlayback.diskFrameIndex = 1
 	videoPlayback.nextFrameDue = 0
-	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached BMP frames.", 5) end
+	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached PNG frames.", 5) end
 	return true
 end
 
@@ -597,7 +723,7 @@ local function showCachedVideoFrame(now)
 	-- written instead of keeping the background blank until the whole MP4 ends.
 	-- Do not wrap to frame 1 until the complete cache is finalized.
 	if videoPlayback.diskFrameIndex > #frames then
-		if videoPlayback.cacheReady or videoPlayback.cacheLimitReached then
+		if videoPlayback.cacheReady then
 			videoPlayback.diskFrameIndex = 1
 		else
 			return
@@ -605,23 +731,7 @@ local function showCachedVideoFrame(now)
 	end
 	local frame = frames[videoPlayback.diskFrameIndex]
 	if not frame then return end
-	if not frame.texture then
-		local ok, texture = pcall(imgui.CreateTextureFromFile, frame.path)
-		if not ok or not texture then
-			-- Avoid retrying a failed disk/texture load every render tick.
-			-- Keep the current frame selected and retry at a bounded interval;
-			-- this prevents a tight I/O loop from dragging down the game.
-			videoPlayback.nextFrameDue = now + 0.5
-			if not videoPlayback.errorNotified then
-				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("Could not load a cached MP4 frame texture. Retrying shortly.", 6) end
-			end
-			return
-		end
-		frame.texture = texture
-	end
-	videoPlayback.texture = frame.texture
-	customBackground = frame.texture
+	if not activateCachedVideoFrame(frame, now) then return end
 	videoPlayback.nextFrameDue = now + frame.delay
 	videoPlayback.diskFrameIndex = videoPlayback.diskFrameIndex + 1
 	-- Do not wrap a partially-built cache: wait on its final decoded frame
@@ -631,52 +741,79 @@ local function showCachedVideoFrame(now)
 	end
 end
 
+
+-- Keep the first frame visible while a time-based, disk-backed prebuffer is
+-- assembled. The full clip is still written to persistent storage; only the
+-- small native decode queue stays in RAM.
+local function showVideoPrebufferFrame()
+	local frame = videoPlayback.diskFrames and videoPlayback.diskFrames[1]
+	if not frame then return end
+	activateCachedVideoFrame(frame, ScoreboardNowSeconds())
+end
+
+local function videoDiskBufferSeconds()
+	local total = 0
+	for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+		total = total + (tonumber(frame.delay) or (1 / 30))
+		if total >= videoPlayback.prebufferSeconds then return total end
+	end
+	return total
+end
+
 function advanceVideoPlayback()
 	if not videoLibOk or videoPlayback.path ~= allset.set.customImgPath then return end
 	local now = ScoreboardNowSeconds()
 
-	-- A valid completed cache bypasses FFmpeg completely on subsequent loads.
+	-- Do not start animation after a fixed time threshold. Wait until FFmpeg
+	-- reaches a clean EOF and the complete disk manifest is committed. This
+	-- prevents long videos from starting at 8 seconds and looping a partial cache.
 	if videoPlayback.diskFrames and #videoPlayback.diskFrames > 0 then
-		showCachedVideoFrame(now)
+		if not videoPlayback.prebufferReady then
+			if videoPlayback.cacheReady then
+				videoPlayback.prebufferReady = true
+				videoPlayback.nextFrameDue = 0
+			else
+				showVideoPrebufferFrame()
+			end
+		end
+		if videoPlayback.prebufferReady then showCachedVideoFrame(now) end
 	end
 	-- Once the disk cache is complete, playback is entirely cache-backed.
 	if videoPlayback.cacheReady then return end
 	if not videoPlayback.asyncHandle or not prepareAsyncVideoBuffers() then return end
 
 	local buf, pts = videoPlayback.rgbaBuffer, videoPlayback.ptsBuffer
-	-- Once the disk limit is reached, discard decoded frames in batches. The
-	-- previous one-frame-per-render drain kept converting every discarded
-	-- frame to BMP, slowing EOF detection dramatically on low-FPS devices.
-	local maxPolls = videoPlayback.cacheLimitReached and 24 or 1
+	-- Drain a bounded batch each render callback. This avoids the old one-frame
+	-- bottleneck without allocating seconds of full-resolution frames in RAM.
+	local maxPolls = 8
 	for pollIndex = 1, maxPolls do
 		local result = tonumber(videoLib.video_async_poll(videoPlayback.asyncHandle, buf,
 			videoPlayback.width * videoPlayback.height * 4, pts))
 		if result == 1 then
-			if not videoPlayback.cacheLimitReached then
-				local currentPts = tonumber(pts[0])
-				local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
-				if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
-					videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
-				end
-				videoPlayback.lastPts = validPts and currentPts or nil
-				local bmp = videoPlayback.bmpBuffer
-				local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
-					videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-				if bmpSize <= 0 then
-					videoPlayback.decodeErrorNotified = true
+			local currentPts = tonumber(pts[0])
+			local delay, validPts = VideoTiming.next_delay(videoPlayback.lastPts, currentPts)
+			if #videoPlayback.diskFrames > 0 and validPts and videoPlayback.lastPts then
+				-- The PTS delta belongs to the preceding frame, not both frames.
+				videoPlayback.diskFrames[#videoPlayback.diskFrames].delay = delay
+			end
+			videoPlayback.lastPts = validPts and currentPts or nil
+			local newFrameDelay = 1 / 30
+			local png = videoPlayback.pngBuffer
+			local pngSize = videoLib.video_rgba_to_png(buf, videoPlayback.width,
+				videoPlayback.height, png, videoPlayback.pngCapacity)
+			if pngSize <= 0 then
+				videoPlayback.decodeErrorNotified = true
+			else
+				-- Keep every source-resolution frame in the persistent disk cache.
+				local index = #videoPlayback.diskFrames + 1
+				if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, png, pngSize) then
+					videoPlayback.cacheBytes = videoPlayback.cacheBytes + pngSize
+					table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".png", delay = newFrameDelay})
 				else
-					-- Keep every source-resolution frame. The cache is temporary and
-					-- is removed when the script/game exits (or at next startup after a crash).
-					local index = #videoPlayback.diskFrames + 1
-					if writeVideoDiskFrame(videoPlayback.diskCacheDir, index, bmp, bmpSize) then
-						videoPlayback.cacheBytes = videoPlayback.cacheBytes + bmpSize
-						table.insert(videoPlayback.diskFrames, {path = videoPlayback.diskCacheDir .. "frame" .. index .. ".bmp", delay = delay})
-					else
-						videoPlayback.decodeErrorNotified = true
-						videoPlayback.cacheBuilding = false
-						videoPlayback.cacheReady = false
-						if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
-					end
+					videoPlayback.decodeErrorNotified = true
+					videoPlayback.cacheBuilding = false
+					videoPlayback.cacheReady = false
+					if notf then notf.addNotification("Could not write an MP4 frame to the disk cache. Check free disk space.", 7) end
 				end
 			end
 		elseif result == 0 then
@@ -690,18 +827,56 @@ function advanceVideoPlayback()
 		end
 	end
 
-	if videoPlayback.asyncHandle and tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle)) == 1 then
-		-- The native function returns true only after EOF and after every
-		-- decoded frame in its queue has been consumed.
-		videoLib.video_async_close(videoPlayback.asyncHandle)
-		videoPlayback.asyncHandle = nil
-		videoPlayback.eofReached = true
-		if videoPlayback.cacheBuilding then
-			if finishVideoDiskCache() then
+	if videoPlayback.asyncHandle then
+		local finishState = tonumber(videoLib.video_async_finished(videoPlayback.asyncHandle))
+		if finishState == 1 or finishState == -1 then
+			-- A decoder error is NOT EOF. Never publish a partial cache as a
+			-- complete clip: that was the cause of short videos looping early.
+			local failed = finishState == -1
+			local expectedDuration = tonumber(videoLib.video_async_duration(videoPlayback.asyncHandle)) or 0
+			if expectedDuration <= 0 then
+				expectedDuration = tonumber(videoPlayback.expectedDuration) or 0
+			end
+			local cachedDuration = videoDiskBufferSeconds()
+			videoLib.video_async_close(videoPlayback.asyncHandle)
+			videoPlayback.asyncHandle = nil
+			videoPlayback.eofReached = not failed
+			-- A clean FFmpeg EOF is authoritative: every decoded frame has been
+			-- drained from the worker queue. PTS-based duration can be shorter
+			-- than container duration (last-frame duration, edit lists, VFR and
+			-- stream start offsets), so it must not invalidate a clean decode.
+			-- Keep the duration comparison as diagnostics, not as a cache gate.
+			local durationTolerance = math.max(0.75, expectedDuration * 0.02)
+			local durationComplete = expectedDuration <= 0
+				or cachedDuration + durationTolerance >= expectedDuration
+				or (not failed and finishState == 1)
+			if videoPlayback.cacheBuilding and not failed and durationComplete
+				and finishVideoDiskCache() then
+				videoPlayback.prebufferReady = true
 				showCachedVideoFrame(now)
-			elseif not videoPlayback.errorNotified then
-				videoPlayback.errorNotified = true
-				if notf then notf.addNotification("MP4 frame cache could not be finalized.", 7) end
+			else
+				-- This also cleans up after a frame-write failure, not only
+				-- after FFmpeg reports a decode error. No partial manifest survives.
+				videoPlayback.cacheBuilding = false
+				videoPlayback.cacheReady = false
+				os.remove(videoManifestPath(videoPlayback.diskCacheDir))
+				for _, frame in ipairs(videoPlayback.diskFrames or {}) do
+					if frame.texture then releaseVideoTexture(frame.texture) end
+					os.remove(frame.path)
+				end
+				videoPlayback.diskFrames = {}
+				videoPlayback.diskFrameIndex = 1
+				videoPlayback.prebufferReady = false
+				videoPlayback.displayedFrame = nil
+				videoPlayback.texture = nil
+				customBackground = nil
+				if not videoPlayback.errorNotified then
+					videoPlayback.errorNotified = true
+					local reason = failed and "FFmpeg decoder error"
+						or (not durationComplete and "decoded duration shorter than the MP4 duration")
+						or "MP4 frame cache could not be written or finalized"
+					if notf then notf.addNotification("MP4 cache rejected: " .. reason .. ". Partial frames were discarded.", 8) end
+				end
 			end
 		end
 	end
@@ -724,13 +899,13 @@ function loadVideoBackground(path)
 	local cached = startVideoDiskCache(path)
 	videoPlayback.path = path
 	videoPlayback.width, videoPlayback.height = 0, 0
-	videoPlayback.rgbaBuffer, videoPlayback.bmpBuffer = nil, nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.rgbaBuffer, videoPlayback.pngBuffer = nil, nil
+	videoPlayback.pngCapacity = 0
 	videoPlayback.ptsBuffer = ffi.new("double[1]")
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.decodeErrorNotified = false
-	videoPlayback.cacheLimitReached = false
+	videoPlayback.prebufferReady = false
 	videoPlayback.limitNotified = false
 	videoPlayback.eofReached = false
 	videoPlayback.eofNotified = false
@@ -750,7 +925,13 @@ function loadVideoBackground(path)
 		return false
 	end
 	videoPlayback.asyncHandle = handle
-	if notf then notf.addNotification("Preparing MP4 frame cache in the background. First playback starts after caching.", 6) end
+	if notf then
+		local target = tonumber(videoPlayback.expectedDuration) or 0
+		local message = target > 0
+			and string.format("Detected MP4 duration: %.2f seconds. Caching the full video before playback.", target)
+			or "MP4 duration unavailable. Waiting for FFmpeg to finish decoding the complete video."
+		notf.addNotification(message, 6)
+	end
 	return true
 end
 
@@ -921,6 +1102,8 @@ function advanceGifPlayback()
 end
 
 function loadCustomBackground()
+	-- Stop any previous MP4 audio immediately when changing backgrounds.
+	stopVideoAudioMci()
 	-- Release the previous native decoder and video texture when switching
 	-- backgrounds; otherwise every video selection can leak GPU memory.
 	if videoPlayback.asyncHandle and videoLibOk then
@@ -932,9 +1115,9 @@ function loadCustomBackground()
 	videoPlayback.width = 0
 	videoPlayback.height = 0
 	videoPlayback.rgbaBuffer = nil
-	videoPlayback.bmpBuffer = nil
+	videoPlayback.pngBuffer = nil
 	videoPlayback.ptsBuffer = nil
-	videoPlayback.bmpCapacity = 0
+	videoPlayback.pngCapacity = 0
 	videoPlayback.nextFrameDue = 0
 	videoPlayback.lastPts = nil
 	videoPlayback.loopPending = false
@@ -944,6 +1127,9 @@ function loadCustomBackground()
 	videoPlayback.path = nil
 	if allset.set.customImgPath and #allset.set.customImgPath > 0 then
 		if doesFileExist(allset.set.customImgPath) then
+			if isVideoPath(allset.set.customImgPath) then
+				startVideoAudioMci(allset.set.customImgPath)
+			end
 			if isGifPath(allset.set.customImgPath) then
 				local entry = decodeAndCacheGif(allset.set.customImgPath)
 				if entry.error then
@@ -1169,14 +1355,10 @@ function main()
 			end
 		end
 		imgui.Process = show_main_window.v
-		if wasKeyPressed(VK_TAB) and not isPauseMenuActive() then
-			if not show_main_window.v then
-				if not sampIsChatInputActive() then
-					toggleScoreboard(true)
-				end
-			else
-				toggleScoreboard(false)
-			end
+		processVideoAudioMciQueue()
+		-- Poll TAB here; the window callback deliberately does not consume it.
+		if wasKeyPressed(VK_TAB) and not isPauseMenuActive() and not sampIsChatInputActive() then
+			toggleScoreboard(not show_main_window.v)
 		end
 	end
 end
@@ -1199,14 +1381,14 @@ function getLocalPlayerId()
 	return id
 end
 
+local tabKeyDown = false
 function onWindowMessage(msg, wparam, lparam)
-	if(msg == 0x100 or msg == 0x101) then
-		if wparam == VK_TAB then
+	-- Do not consume TAB here: MoonLoader's wasKeyPressed polling in main()
+	-- owns the toggle, avoiding conflicts with SAMP input and tab_fix plugins.
+	if (msg == 0x100 or msg == 0x101) then
+		if (wparam == VK_ESCAPE and show_main_window.v) and not isPauseMenuActive() then
 			consumeWindowMessage(true, false)
-		end
-		if(wparam == VK_ESCAPE and show_main_window.v) and not isPauseMenuActive() then
-			consumeWindowMessage(true, false)
-			if(msg == 0x101)then
+			if msg == 0x101 then
 				toggleScoreboard(false)
 			end
 		end
@@ -1236,9 +1418,20 @@ function imgui.OnDrawFrame()
 			imgui.PushStyleVar(imgui.StyleVar.WindowPadding, imgui.ImVec2(6.0, 6.0))
 			imgui.SetNextWindowPos(imgui.ImVec2(w-300, y), imgui.Cond.FirstUseEver, imgui.ImVec2(0.0, 0.0))
 			imgui.SetNextWindowSize(imgui.ImVec2(300, 350), imgui.Cond.FirstUseEver)
+			-- The scoreboard window is submitted after this panel each frame.
+			-- Raise the settings panel when opened so the scoreboard cannot
+			-- sit over it and intercept mouse clicks intended for its tabs.
+			if settingsPanelNeedsFocus then
+				pcall(imgui.SetNextWindowFocus)
+				settingsPanelNeedsFocus = false
+			end
 			imgui.Begin('Control Panel', show_set_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoScrollbar + imgui.WindowFlags.AlwaysAutoResize)
 
 			local tabNames = {'General', 'Colors', 'Image', 'Video', 'Note'}
+			-- Keep all five tabs inside the 300px control-panel window.
+			-- The previous 54px buttons plus default item spacing exceeded
+			-- the available width, leaving the rightmost tabs clipped.
+			imgui.PushStyleVar(imgui.StyleVar.ItemSpacing, imgui.ImVec2(2, 2))
 			for i = 0, 4 do
 				if i > 0 then imgui.SameLine() end
 				local isActive = settingsTab.v == i
@@ -1246,14 +1439,15 @@ function imgui.OnDrawFrame()
 					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.26, 0.59, 0.98, 0.75))
 					imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.26, 0.59, 0.98, 0.9))
 				else
-					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.20, 0.20, 0.24, 0.6))
+					imgui.PushStyleColor(imgui.Col.Button, imgui.ImVec4(0.18, 0.18, 0.22, 0.65))
 					imgui.PushStyleColor(imgui.Col.ButtonHovered, imgui.ImVec4(0.28, 0.28, 0.34, 0.8))
 				end
-				if imgui.Button(tabNames[i + 1], imgui.ImVec2(54, 24)) then
+				if imgui.Button(tabNames[i + 1], imgui.ImVec2(50, 26)) then
 					settingsTab.v = i
 				end
 				imgui.PopStyleColor(2)
 			end
+			imgui.PopStyleVar()
 			imgui.Dummy(imgui.ImVec2(0, 2))
 
 			if settingsTab.v == 0 then
@@ -1497,6 +1691,33 @@ function imgui.OnDrawFrame()
 					imgui.TextColored(imgui.ImVec4(1.0, 0.4, 0.4, 1.0), 'Video picker unavailable: ' .. tostring(browseDialogError))
 				end
 				if isVideoPath(allset.set.customImgPath) then
+					local audioEnabled = imgui.ImBool(allset.set.videoAudioEnabled == 1)
+					if imgui.Checkbox("Play video audio", audioEnabled) then
+						allset.set.videoAudioEnabled = audioEnabled.v and 1 or 0
+						inicfg.save(allset, "SW-Scoreboard-Pro")
+						if audioEnabled.v then
+							local started = startVideoAudioMci(allset.set.customImgPath)
+							if not started and notf then notf.addNotification("Windows could not open MP4 audio; codec/container support may be unavailable.", 6) end
+						else
+							stopVideoAudioMci()
+						end
+					end
+					if not videoAudioMciOk then imgui.TextDisabled("Windows audio playback bridge unavailable.") end
+					imgui.AlignTextToFramePadding()
+					imgui.Text("Video volume:")
+					imgui.SameLine()
+					imgui.PushItemWidth(150)
+					local audioVolume = imgui.ImInt(math.floor(tonumber(allset.set.videoAudioVolume) or 70))
+					if imgui.SliderInt("##videoAudioVolume", audioVolume, 0, 100) then
+						allset.set.videoAudioVolume = audioVolume.v
+						inicfg.save(allset, "SW-Scoreboard-Pro")
+						if allset.set.videoAudioEnabled == 1 and videoAudioMciPath == allset.set.customImgPath then
+							applyVideoAudioMciVolume()
+						end
+					end
+					imgui.PopItemWidth()
+					imgui.SameLine()
+					imgui.Text(tostring(allset.set.videoAudioVolume) .. "%")
 					imgui.Text('Selected video:')
 					imgui.TextWrapped(allset.set.customImgPath)
 					if videoLibOk then
@@ -1577,7 +1798,14 @@ function imgui.OnDrawFrame()
 		imgui.SetNextWindowSize(imgui.ImVec2(w-x , h-y))
 		local servername = u8(sampGetCurrentServerName())
 		imgui.PushFont(sFont[tonumber(sizesFont[allset.set.fontSize + 1])])
-		imgui.Begin(servername, show_main_window, imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoBringToFrontOnFocus + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar + (bTitlebar.v > 0 and imgui.WindowFlags.NoTitleBar or 0))
+		-- The settings panel overlaps the scoreboard on common game resolutions.
+		-- While it is open, make the scoreboard ignore mouse/keyboard input so
+		-- it cannot intercept clicks intended for the panel's tab buttons.
+		local scoreboardFlags = imgui.WindowFlags.NoCollapse + imgui.WindowFlags.NoResize + imgui.WindowFlags.NoMove + imgui.WindowFlags.NoBringToFrontOnFocus + imgui.WindowFlags.NoScrollWithMouse + imgui.WindowFlags.NoScrollbar + (bTitlebar.v > 0 and imgui.WindowFlags.NoTitleBar or 0)
+		if show_set_window.v then
+			scoreboardFlags = scoreboardFlags + imgui.WindowFlags.NoInputs
+		end
+		imgui.Begin(servername, show_main_window, scoreboardFlags)
 
 		if background and bgImage.v then
 			local size = imgui.GetWindowSize()
@@ -1670,6 +1898,7 @@ function imgui.OnDrawFrame()
 		imgui.PushStyleColor(imgui.Col.ButtonActive, imgui.ImVec4(1, 1, 1, 0.16))
 		if imgui.Button(bText, imgui.ImVec2(bSize.x + 10, 0)) then
 			show_set_window.v = not show_set_window.v
+			if show_set_window.v then settingsPanelNeedsFocus = true end
 		end
 		imgui.PopStyleColor(3)
 
@@ -1824,6 +2053,7 @@ end
 
 function onScriptTerminate(script, quitGame)
 	if script == thisScript() then
+		stopVideoAudioMci()
 		if videoLibOk and videoPlayback.asyncHandle then
 			videoLib.video_async_close(videoPlayback.asyncHandle)
 			videoPlayback.asyncHandle = nil

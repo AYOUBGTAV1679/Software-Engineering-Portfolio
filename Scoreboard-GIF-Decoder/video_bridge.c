@@ -50,6 +50,8 @@ typedef struct {
     AVFrame *rgba_frame;
     AVPacket *packet;
     int video_stream_index;
+    double duration_seconds;
+    int last_error;
     int width;              /* output dimensions sent to Lua/ImGui */
     int height;
     int source_width;       /* coded dimensions from the input stream */
@@ -99,6 +101,13 @@ API void *video_open(const char *path) {
     if (v->video_stream_index < 0) {
         video_release(v);
         return NULL;
+    }
+
+    AVStream *video_stream = v->fmt_ctx->streams[v->video_stream_index];
+    if (video_stream->duration != AV_NOPTS_VALUE && video_stream->duration > 0) {
+        v->duration_seconds = (double)video_stream->duration * av_q2d(video_stream->time_base);
+    } else if (v->fmt_ctx->duration != AV_NOPTS_VALUE && v->fmt_ctx->duration > 0) {
+        v->duration_seconds = (double)v->fmt_ctx->duration / (double)AV_TIME_BASE;
     }
 
     AVCodecParameters *codecpar =
@@ -168,6 +177,17 @@ API void *video_open(const char *path) {
     return v;
 }
 
+/* Read the source duration without starting the asynchronous frame decoder.
+ * This lets Lua reject old manifests whose source-size fingerprint matches
+ * but whose cached frames cover only the beginning of the MP4. */
+API double video_get_duration(const char *path) {
+    VideoHandle *v = (VideoHandle *)video_open(path);
+    if (!v) return 0.0;
+    double duration = v->duration_seconds;
+    video_release(v);
+    return duration;
+}
+
 API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
     VideoHandle *v = (VideoHandle *)handle;
     if (!v || !out_bgra) return -1;
@@ -197,6 +217,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
             );
             if (!v->sws_ctx) {
                 av_frame_unref(v->frame);
+                v->last_error = AVERROR(ENOMEM);
                 return -1;
             }
 
@@ -211,6 +232,7 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
             );
             if (rows != v->height) {
                 av_frame_unref(v->frame);
+                v->last_error = AVERROR_EXTERNAL;
                 return -1;
             }
 
@@ -236,7 +258,10 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
         }
 
         if (receive_ret == AVERROR_EOF) return 0;
-        if (receive_ret != AVERROR(EAGAIN)) return -1;
+        if (receive_ret != AVERROR(EAGAIN)) {
+            v->last_error = receive_ret;
+            return -1;
+        }
 
         if (v->input_eof) {
             if (v->flush_sent) return 0;
@@ -259,13 +284,17 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
 
             int send_ret = avcodec_send_packet(v->codec_ctx, v->packet);
             av_packet_unref(v->packet);
-            if (send_ret < 0) return -1;
+            if (send_ret < 0) {
+                v->last_error = send_ret;
+                return -1;
+            }
             break;
         }
 
         if (read_ret == AVERROR_EOF) {
             v->input_eof = 1;
         } else if (read_ret < 0) {
+            v->last_error = read_ret;
             return -1;
         }
     }
@@ -278,7 +307,8 @@ API int video_get_frame(void *handle, uint8_t *out_bgra, double *out_pts) {
  * completed RGBA frames; ImGui texture creation remains on the Lua thread.
  */
 #ifdef _WIN32
-#define VIDEO_ASYNC_QUEUE_CAPACITY 3
+#define VIDEO_ASYNC_MAX_QUEUE_CAPACITY 8
+#define VIDEO_ASYNC_QUEUE_MEMORY_BUDGET (32 * 1024 * 1024)
 
 typedef struct {
     uint8_t *rgba;
@@ -296,7 +326,10 @@ typedef struct {
     int width;
     int height;
     int frame_bytes;
-    VideoAsyncSlot slots[VIDEO_ASYNC_QUEUE_CAPACITY];
+    double duration_seconds;
+    int decoder_error;
+    int queue_capacity;
+    VideoAsyncSlot slots[VIDEO_ASYNC_MAX_QUEUE_CAPACITY];
     int head;
     int tail;
     int count;
@@ -316,11 +349,19 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
 
     a->width = decoder->width;
     a->height = decoder->height;
+    a->duration_seconds = decoder->duration_seconds;
     a->frame_bytes = decoder->rgba_buffer_size;
-    for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) {
+    a->queue_capacity = VIDEO_ASYNC_QUEUE_MEMORY_BUDGET / a->frame_bytes;
+    if (a->queue_capacity < 2) a->queue_capacity = 2;
+    if (a->queue_capacity > VIDEO_ASYNC_MAX_QUEUE_CAPACITY)
+        a->queue_capacity = VIDEO_ASYNC_MAX_QUEUE_CAPACITY;
+    for (int i = 0; i < a->queue_capacity; ++i) {
         a->slots[i].rgba = (uint8_t *)malloc((size_t)a->frame_bytes);
         if (!a->slots[i].rgba) {
-            for (int j = 0; j < i; ++j) free(a->slots[j].rgba);
+            for (int j = 0; j < i; ++j) {
+                free(a->slots[j].rgba);
+                a->slots[j].rgba = NULL;
+            }
             video_release(decoder);
             InterlockedExchange(&a->status, -1);
             InterlockedExchange(&a->eof, 1);
@@ -330,7 +371,10 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
 
     uint8_t *scratch = (uint8_t *)malloc((size_t)a->frame_bytes);
     if (!scratch) {
-        for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) free(a->slots[i].rgba);
+        for (int i = 0; i < a->queue_capacity; ++i) {
+            free(a->slots[i].rgba);
+            a->slots[i].rgba = NULL;
+        }
         video_release(decoder);
         InterlockedExchange(&a->status, -1);
         InterlockedExchange(&a->eof, 1);
@@ -340,7 +384,7 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
     InterlockedExchange(&a->status, 1);
     while (InterlockedCompareExchange(&a->stop, 0, 0) == 0) {
         EnterCriticalSection(&a->lock);
-        int full = a->count >= VIDEO_ASYNC_QUEUE_CAPACITY;
+        int full = a->count >= a->queue_capacity;
         LeaveCriticalSection(&a->lock);
         if (full) {
             Sleep(1);
@@ -352,17 +396,18 @@ static DWORD WINAPI video_async_worker(LPVOID opaque) {
         if (result == 1) {
             EnterCriticalSection(&a->lock);
             if (InterlockedCompareExchange(&a->stop, 0, 0) == 0
-                && a->count < VIDEO_ASYNC_QUEUE_CAPACITY) {
+                && a->count < a->queue_capacity) {
                 VideoAsyncSlot *slot = &a->slots[a->tail];
                 memcpy(slot->rgba, scratch, (size_t)a->frame_bytes);
                 slot->pts = pts;
-                a->tail = (a->tail + 1) % VIDEO_ASYNC_QUEUE_CAPACITY;
+                a->tail = (a->tail + 1) % a->queue_capacity;
                 a->count++;
             }
             LeaveCriticalSection(&a->lock);
         } else if (result == 0) {
             break;
         } else {
+            a->decoder_error = decoder->last_error;
             InterlockedExchange(&a->failed, 1);
             break;
         }
@@ -406,6 +451,11 @@ API int video_async_height(void *handle) {
     return a && video_async_status(a) == 1 ? a->height : 0;
 }
 
+API double video_async_duration(void *handle) {
+    VideoAsync *a = (VideoAsync *)handle;
+    return a && video_async_status(a) == 1 ? a->duration_seconds : 0.0;
+}
+
 /* 1=frame copied, 0=no frame currently ready, -1=decoder error, -2=buffer too small. */
 API int video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *out_pts) {
     VideoAsync *a = (VideoAsync *)handle;
@@ -427,7 +477,7 @@ API int video_async_poll(void *handle, uint8_t *out_rgba, int capacity, double *
     VideoAsyncSlot *slot = &a->slots[a->head];
     memcpy(out_rgba, slot->rgba, (size_t)a->frame_bytes);
     if (out_pts) *out_pts = slot->pts;
-    a->head = (a->head + 1) % VIDEO_ASYNC_QUEUE_CAPACITY;
+    a->head = (a->head + 1) % a->queue_capacity;
     a->count--;
     LeaveCriticalSection(&a->lock);
     return 1;
@@ -438,8 +488,10 @@ API int video_async_finished(void *handle) {
     if (!a || !InterlockedCompareExchange(&a->eof, 0, 0)) return 0;
     EnterCriticalSection(&a->lock);
     int finished = a->count == 0;
+    int failed = InterlockedCompareExchange(&a->failed, 0, 0) != 0;
     LeaveCriticalSection(&a->lock);
-    return finished;
+    if (!finished) return 0;
+    return failed ? -1 : 1;
 }
 
 API void video_async_close(void *handle) {
@@ -450,7 +502,7 @@ API void video_async_close(void *handle) {
         WaitForSingleObject(a->thread, INFINITE);
         CloseHandle(a->thread);
     }
-    for (int i = 0; i < VIDEO_ASYNC_QUEUE_CAPACITY; ++i) free(a->slots[i].rgba);
+    for (int i = 0; i < a->queue_capacity; ++i) free(a->slots[i].rgba);
     DeleteCriticalSection(&a->lock);
     free(a);
 }
@@ -459,6 +511,7 @@ API void *video_async_open(const char *path) { (void)path; return NULL; }
 API int video_async_status(void *handle) { (void)handle; return -1; }
 API int video_async_width(void *handle) { (void)handle; return 0; }
 API int video_async_height(void *handle) { (void)handle; return 0; }
+API double video_async_duration(void *handle) { (void)handle; return 0.0; }
 API int video_async_poll(void *handle, uint8_t *out, int cap, double *pts) {
     (void)handle; (void)out; (void)cap; (void)pts; return -1;
 }
@@ -482,6 +535,40 @@ static void write_u32_le(uint8_t *p, uint32_t value) {
     p[1] = (uint8_t)((value >> 8) & 0xff);
     p[2] = (uint8_t)((value >> 16) & 0xff);
     p[3] = (uint8_t)((value >> 24) & 0xff);
+}
+
+/* Encode decoded BGRA pixels into a compact standalone PNG frame. */
+API int video_rgba_to_png(const uint8_t *bgra, int width, int height,
+                          uint8_t *out_png, int out_capacity) {
+    if (!bgra || !out_png || width <= 0 || height <= 0
+        || (int64_t)width * height > VIDEO_MAX_PIXELS || out_capacity <= 0) return 0;
+    const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_PNG);
+    if (!codec) return 0;
+    AVCodecContext *ctx = avcodec_alloc_context3(codec);
+    AVFrame *frame = av_frame_alloc();
+    AVPacket *packet = av_packet_alloc();
+    int result = 0;
+    if (!ctx || !frame || !packet) goto cleanup;
+    ctx->width = width; ctx->height = height; ctx->pix_fmt = AV_PIX_FMT_RGB24;
+    ctx->time_base = (AVRational){1, 1}; ctx->compression_level = 6;
+    if (avcodec_open2(ctx, codec, NULL) < 0) goto cleanup;
+    frame->format = ctx->pix_fmt; frame->width = width; frame->height = height;
+    if (av_frame_get_buffer(frame, 32) < 0 || av_frame_make_writable(frame) < 0) goto cleanup;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t *src = bgra + (size_t)y * (size_t)width * 4;
+        uint8_t *dst = frame->data[0] + (size_t)y * (size_t)frame->linesize[0];
+        for (int x = 0; x < width; ++x) {
+            dst[x*3] = src[x*4+2]; dst[x*3+1] = src[x*4+1]; dst[x*3+2] = src[x*4];
+        }
+    }
+    if (avcodec_send_frame(ctx, frame) < 0 || avcodec_receive_packet(ctx, packet) < 0) goto cleanup;
+    if (packet->size <= 0 || packet->size > out_capacity) goto cleanup;
+    memcpy(out_png, packet->data, (size_t)packet->size); result = packet->size;
+cleanup:
+    if (packet) av_packet_free(&packet);
+    if (frame) av_frame_free(&frame);
+    if (ctx) avcodec_free_context(&ctx);
+    return result;
 }
 
 API int video_rgba_to_bmp(const uint8_t *rgba, int width, int height,
