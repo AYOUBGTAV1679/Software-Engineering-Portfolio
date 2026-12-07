@@ -473,7 +473,7 @@ local function createVideoFrameTexture(bmp, bmpSize, frameSerial)
 	local frameFile = io.open(framePath, "wb")
 	if not frameFile then return nil, "could not create a temporary video frame file" end
 	local writeOk = pcall(function()
-		frameFile:write(ffi.string(bmp, bmpSize))
+		frameFile:write(ffi.string(png, pngSize))
 		frameFile:flush()
 	end)
 	local closeOk = pcall(function() frameFile:close() end)
@@ -548,7 +548,7 @@ end
 -- only polls a bounded RGBA queue, converts one ready frame and uploads its
 -- ImGui texture; all ImGui calls remain on MoonLoader's main thread.
 -- MP4 now follows the same persistent frame-cache contract as GIF:
--- decoded frames are written as BMP files, then a GIF-compatible manifest
+-- decoded frames are written as compressed PNG files, then a GIF-compatible manifest
 -- (source size, dimensions, frame count, per-frame delays) makes the cache reusable.
 local videoDiskCacheRoot = "moonloader\\resource\\SW-Scoreboard-Pro\\_video_cache\\"
 -- Video frames are temporary session data; no artificial disk-cache size cap.
@@ -700,7 +700,7 @@ local function finishVideoDiskCache()
 	videoPlayback.cacheReady = true
 	videoPlayback.diskFrameIndex = 1
 	videoPlayback.nextFrameDue = 0
-	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached BMP frames.", 5) end
+	if notf then notf.addNotification("Video frame cache saved. Playback is now using cached PNG frames.", 5) end
 	return true
 end
 
@@ -787,9 +787,9 @@ function advanceVideoPlayback()
 			videoPlayback.lastPts = validPts and currentPts or nil
 			local newFrameDelay = 1 / 30
 			local bmp = videoPlayback.bmpBuffer
-			local bmpSize = videoLib.video_rgba_to_bmp(buf, videoPlayback.width,
+			local pngSize = videoLib.video_rgba_to_png(buf, videoPlayback.width,
 				videoPlayback.height, bmp, videoPlayback.bmpCapacity)
-			if bmpSize <= 0 then
+			if pngSize <= 0 then
 				videoPlayback.decodeErrorNotified = true
 			else
 				-- Keep every source-resolution frame in the persistent disk cache.
