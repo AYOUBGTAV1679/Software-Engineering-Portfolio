@@ -18,7 +18,7 @@ Relevant Fabric source areas:
 - `SpeedFinish.java` and `FinishStroke.java`: plan finish/recovery camera and placement strokes using the observed player state.
 - `src/core/java/dev/sprintbridge/core/`: platform-independent timing/state/math helpers, including `BridgeCycle`, `ClickCadence`, `FlatLine`, `SpeedPitch`, `TurnKeys`, and `TurnPath`.
 
-The pure core is reusable, but it is not the whole algorithm. The Minecraft adapter supplies the authoritative inputs and applies outputs at game-tick/render precision.
+The pure core is reusable, but it is not the whole algorithm. A Python source port of BridgeCycle, ClickCadence, SpeedPitch, TurnKeys, TurnPath, and FlatLine now exists under `core/`, with unit tests. These modules are source-only, excluded from the Windows EXE, and not yet connected to a controller. The Minecraft adapter supplies the authoritative inputs and applies outputs at game-tick/render precision.
 
 ## Required data that a faithful external-only port would still need
 
@@ -56,6 +56,6 @@ The upstream code is GPL-3.0-only. Any redistributed derivative or port must pre
 
 ## Current project status after this audit
 
-The desktop vision tracker has temporal edge association, but it remains a screen-space observer. The timed Python engine is not the upstream Speed Telly engine. The key-forwarding bridge only controls an installed original mod; it does not reproduce the mod internally.
+The desktop vision tracker has temporal edge association, but it remains a screen-space observer. The selected pure-core classes have been ported, but the current Windows application does not call them. The timed Python engine is not the upstream Speed Telly engine. The key-forwarding bridge only controls an installed original mod; it does not reproduce the mod internally.
 
 No live Lunar Client gameplay test has been performed. No claim of original-mod parity, verified block placement, or safe recovery is made.
