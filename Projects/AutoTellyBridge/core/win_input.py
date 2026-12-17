@@ -95,7 +95,9 @@ def list_minecraft_windows():
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
         if _is_game_window(hwnd):
-            matches.append(hwnd)
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            matches.append({"hwnd": hwnd, "title": title.value})
         return True
 
     user32.EnumWindows(visit, 0)
