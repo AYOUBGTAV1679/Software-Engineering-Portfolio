@@ -102,7 +102,10 @@ class MinecraftSnapshot:
             ):
                 raise AdapterProtocolError(f"{name} must be null or three integer coordinates")
         face, hit = target.get("face"), target.get("hit")
-        if face is not None and face not in {"DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"}:
+        if face is not None and (
+            not isinstance(face, str) or
+            face not in {"DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"}
+        ):
             raise AdapterProtocolError("target.face is not a Minecraft block face")
         if hit is not None:
             hit = _vector(hit, "target.hit")
@@ -139,7 +142,11 @@ class AdapterSession:
     def accept(self, payload: Mapping[str, Any]) -> MinecraftSnapshot:
         if not self.active:
             raise AdapterProtocolError("adapter session is stopped")
-        snap = MinecraftSnapshot.from_payload(payload)
+        try:
+            snap = MinecraftSnapshot.from_payload(payload)
+        except (AdapterProtocolError, TypeError, ValueError, OverflowError):
+            self.stop()
+            raise
         if snap.game_version != self.game_version:
             self.stop()
             raise AdapterProtocolError("game version changed during session")
