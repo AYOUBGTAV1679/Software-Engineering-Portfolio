@@ -12,7 +12,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
-from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
+from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info
 from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
@@ -55,6 +55,8 @@ class App:
         self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
         self.edge_monitor_running = False
         self.track_f3_position = tk.BooleanVar(value=False)
+        self.connection_status = tk.StringVar(value="Minecraft: not connected")
+        self.connected_hwnd = None
         self._build_ui()
         self._poll_hotkeys()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -81,6 +83,11 @@ class App:
         tk.Label(header, text="SPEED TELLY", bg="#090a10", fg="#ffffff", font=("Segoe UI", 18, "bold")).pack(side="left")
         tk.Label(header, text=" BRIDGE", bg="#090a10", fg="#9d80ff", font=("Segoe UI", 18, "bold")).pack(side="left")
         tk.Label(header, text="Windows controller", bg="#090a10", fg="#aaa8c4", font=("Segoe UI", 9)).pack(side="right", anchor="s")
+
+        connection = tk.Frame(box, bg="#171522", padx=10, pady=7)
+        connection.pack(fill="x", pady=(0, 8))
+        tk.Label(connection, textvariable=self.connection_status, bg="#171522", fg="#9ee7b4", font=("Segoe UI", 9, "bold")).pack(side="left", fill="x", expand=True)
+        ttk.Button(connection, text="CONNECT TO MINECRAFT", command=self.connect_to_minecraft).pack(side="right")
 
         status = tk.Frame(box, bg="#171522", padx=12, pady=9)
         status.pack(fill="x", pady=(0, 10))
@@ -287,6 +294,28 @@ class App:
         except Exception as exc:
             messagebox.showerror("Settings", str(exc))
 
+    def connect_to_minecraft(self):
+        """Attach the external controller to a visible Minecraft window."""
+        try:
+            windows = list_minecraft_windows()
+            if not windows:
+                self.connection_status.set("Minecraft: no visible game window found")
+                messagebox.showwarning("Minecraft not found", "Open Minecraft Java, leave it at the main game window, then connect again.")
+                return
+            # Prefer an already foreground game window; otherwise use the first discovered game window.
+            current = minecraft_window_info()
+            selected = current["hwnd"] if current else windows[0]["hwnd"]
+            if not connect_minecraft_window(selected):
+                self.connection_status.set("Minecraft: found, but Windows did not grant focus")
+                messagebox.showwarning("Connection failed", "Windows did not focus the Minecraft window. Click the game window and retry.")
+                return
+            info = minecraft_window_info() or {"title": "Minecraft"}
+            self.connected_hwnd = selected
+            self.connection_status.set("Connected: " + info["title"][:55])
+        except Exception as exc:
+            self.connection_status.set("Minecraft: connection error")
+            messagebox.showerror("Minecraft connection", str(exc))
+
     def start(self):
         if not self.forward_confirm.get() or not self.safe_world_confirm.get():
             messagebox.showwarning(
@@ -299,10 +328,10 @@ class App:
         except (ValueError, tk.TclError) as exc:
             messagebox.showerror("Invalid setting", str(exc))
             return
-        if not minecraft_is_foreground() and not focus_last_minecraft_window():
+        if not minecraft_is_foreground() and not (self.connected_hwnd and connect_minecraft_window(self.connected_hwnd)) and not focus_last_minecraft_window():
             messagebox.showwarning(
-                "Minecraft not found",
-                "Open Minecraft Java and make its game window visible, then press Start.")
+                "Minecraft not connected",
+                "Press CONNECT TO MINECRAFT and make sure its game window is visible before starting.")
             return
         self.engine.start(cfg)
 
