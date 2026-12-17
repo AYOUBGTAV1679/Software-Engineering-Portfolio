@@ -39,7 +39,8 @@ class App:
                 self.values.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             pass
-        self.engine = BridgeEngine(self.on_status)\n        self.guided_session = None
+        self.engine = BridgeEngine(self.on_status)
+        self.guided_session = None
         self._build_ui()
         self._poll_hotkeys()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -137,7 +138,7 @@ class App:
             side="left", expand=True, fill="x", padx=(3, 0))
         ttk.Label(guided, textvariable=self.guided_status, style="Sub.TLabel",
                   wraplength=550).pack(anchor="w")
-\n        ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
+        ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
 
         note = ("Prototype only: timed input, not a vision-guided Telly solver. "
                 "It cannot detect the destination, recognize platform edges, or verify "
