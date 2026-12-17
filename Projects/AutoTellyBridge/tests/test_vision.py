@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from core.vision import analyze_frame, EdgeMotionTracker
+from core.vision import analyze_frame, EdgeMotionTracker, parse_f3_coordinates
 
 class VisionFrameTests(unittest.TestCase):
     def test_blank_frame_has_no_candidate(self):
@@ -24,6 +24,11 @@ class VisionFrameTests(unittest.TestCase):
         self.assertIn("edge_offset_from_screen_center",result)
         self.assertIn("possible_fall_or_camera_motion",result)
         self.assertIn("warning",result)
+    def test_f3_xyz_parser_reads_negative_and_decimal_coordinates(self):
+        coords=parse_f3_coordinates("XYZ: -12.375 / 64.000 / 105.5")
+        self.assertEqual(coords,{"x":-12.375,"y":64.0,"z":105.5})
+    def test_f3_xyz_parser_rejects_missing_line(self):
+        self.assertIsNone(parse_f3_coordinates("Facing: north"))
     def test_invalid_and_tiny_frames_rejected(self):
         with self.assertRaises(ValueError): analyze_frame(None)
         with self.assertRaises(ValueError): analyze_frame(np.zeros((20,20,3),dtype=np.uint8))
