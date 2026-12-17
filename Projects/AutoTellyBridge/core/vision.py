@@ -83,6 +83,33 @@ class EdgeMotionTracker:
             "warning":"Screen-space heuristic only; not a 3-D player tracker or confirmed fall detector."})
         return result
 
+
+def parse_f3_coordinates(text):
+    """Parse the XYZ line copied/OCR-read from Minecraft Java F3 debug text."""
+    import re
+    match=re.search(r"XYZ:\\s*(-?\\d+(?:\\.\\d+)?)\\s*/\\s*(-?\\d+(?:\\.\\d+)?)\\s*/\\s*(-?\\d+(?:\\.\\d+)?)",text,re.I)
+    if not match:
+        return None
+    return {"x":float(match.group(1)),"y":float(match.group(2)),"z":float(match.group(3))}
+
+def read_f3_coordinates(frame):
+    """Read player XYZ from the F3 overlay; requires optional Tesseract OCR."""
+    try:
+        import pytesseract
+    except ImportError as exc:
+        raise VisionUnavailable("F3 coordinate tracking needs optional pytesseract and the Tesseract OCR app.") from exc
+    h,w=frame.shape[:2]
+    # Java debug XYZ is in the upper-left text block; crop broadly for UI scale variants.
+    crop=frame[:int(h*.36),:int(w*.48),:3]
+    cv2,np=_deps()
+    gray=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY)
+    gray=cv2.resize(gray,None,fx=1.5,fy=1.5,interpolation=cv2.INTER_CUBIC)
+    text=pytesseract.image_to_string(gray,config="--psm 6")
+    coords=parse_f3_coordinates(text)
+    if coords is None:
+        raise VisionUnavailable("Could not read XYZ. Enable Minecraft F3 debug overlay and keep it visible.")
+    return coords
+
 def capture_game_frame():
     try:
         import mss,numpy as np
