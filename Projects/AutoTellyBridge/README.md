@@ -23,6 +23,23 @@ The supplied upstream source README lists only:
 
 The Speed Telly mode will not make the mod work on arbitrary Minecraft versions. The normal desktop mode can send standard Windows input, but its OCR/vision limitations still apply.
 
+## Added upstream Speed Telly component
+
+The project now contains an additive integration component at
+`core/speed_telly_component.py`. It composes the existing upstream-derived
+`BridgeCycle`, `ClickCadence`, `SpeedPitch`, and `TurnKeys` primitives into
+a tick-driven component and exposes an engine-frame contract. It is designed
+to sit alongside the existing Normal Telly controller; placement policy and
+contact rate remain configurable separately rather than replacing Normal
+Telly's controller.
+
+This is a source-level integration step, not yet a live gameplay integration.
+The component requires consecutive authoritative game-tick observations.
+No adapter currently supplies those observations from Lunar Client, and the
+component is not wired to the GUI or Windows input dispatcher. It must not be
+described as fully functional in-game or as placing blocks reliably until a
+real supported game adapter and runtime tests exist.
+
 ## Upstream engine audit
 
 The original Speed Telly 1.7.13 source has been inspected. Its movement and placement behavior depends on live Minecraft player velocity, grounded state, collision shapes, world raycasts, block state, and tick/render timing. Ports of selected platform-neutral primitives now exist in `core/upstream_speed_telly.py`, `core/turn_path.py`, and `core/flat_line.py`: BridgeCycle, ClickCadence, SpeedPitch, TurnKeys, TurnPath, and FlatLine. Unit tests cover core timing, path endpoints, angular progress, scheduled contact interpolation, and queued tick alignment. The Minecraft-side observations, collision/raycast data, and tick/render input dispatch are still not ported or connected. These modules remain excluded from the Windows executable.
