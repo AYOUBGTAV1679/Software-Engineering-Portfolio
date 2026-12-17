@@ -21,8 +21,12 @@ class BridgeEngine:
         end=time.perf_counter()+max(0,ms)/1000
         while time.perf_counter()<end:
             if self._stop.is_set(): return False
+            if not inp.minecraft_is_foreground():
+                self._stop.set()
+                self._status("focus lost — emergency stop")
+                return False
             time.sleep(min(.005,max(0,end-time.perf_counter())))
-        return not self._stop.is_set() and not self._pause.is_set()
+        return not self._stop.is_set()
     def _forward(self,cfg):
         inp.key_down(inp.VK_W)
         if cfg.sprint: inp.key_down(inp.VK_CTRL)
