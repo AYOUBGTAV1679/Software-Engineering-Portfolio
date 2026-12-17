@@ -1,51 +1,35 @@
 # Speed Telly 1.7.13 — external-controller port audit
 
-This audit is based on the uploaded `Speed-Telly-1.7.13-source.zip`, not on assumptions about the mod.
+This audit is based on the uploaded source archive. The source is a Minecraft client mod, not a standalone Windows controller.
 
-## What the source actually is
+## Deterministic camera work added
 
-The archive contains two Minecraft client implementations:
-- Fabric source for Minecraft 1.21.11, using Java 21.
-- Forge source for Minecraft 1.8.9, using Java 8.
+The external controller now has distinct deterministic camera curve profiles in `core/camera_motion.py`:
+- **Turn curve:** bounded time-warped quintic progression for yaw turns.
+- **Pitch curve:** separate bounded approach progression for vertical camera movement.
+- Both preserve exact requested total mouse displacement, monotonic progress, and fixed endpoints.
+- The autopilot selects the turn curve for yaw-only moves and the pitch curve for pitch-only moves.
+- No random aim offsets, randomized click cadence, or anti-cheat concealment are included.
 
-The upstream README describes a client mod that performs jump, camera turns and block placement while its gameplay key is held. The source relies on live Minecraft client objects, player/world state, raycasts, collision geometry and the client tick/render loop. It is not a standalone Windows application.
+These are independently implemented comfort trajectories inspired by the broad trajectory-shaping concepts in upstream `TurnPath`, `SpeedPitch`, and `FlatLine`; they are not a line-for-line port and do not reproduce the source's adaptive state-coupled solver.
 
-## Port status
+## Source-to-project boundary
 
-| Upstream area | Source evidence | External project status |
-| --- | --- | --- |
-| Placement-face geometry and patterns | `BridgeAim`, `FlatBridge`, `FlatStrokePlanner`, `OpeningLedge` | A limited pattern/face geometry adaptation exists in `core/speed_telly.py`. It is not a full planner port. |
-| Camera trajectory | `TurnPath`, `SpeedPitch`, `FlatLine` | The Windows controller now has deterministic quintic smooth interpolation in `core/camera_motion.py`. This is a comfort-oriented camera movement primitive, **not** a port of the adaptive, state-coupled upstream trajectory engine. |
-| Player movement and jump phases | `SprintBridge`, `MovementKeys`, `BridgeCycle` | Not faithfully portable to an external process without authoritative player velocity, tick timing and movement state. Existing timed input is only a separate experimental sequencer. |
-| Placement cadence | `ClickCadence`, `UseClick` | Not ported. The upstream cadence includes randomized intervals; this project does not reproduce randomized input intended to disguise automation. |
-| Aim variation | Forge `AimRandom` and aim/planner call sites | Not ported. Randomized aim/input intended to imitate a human or avoid anti-cheat detection is deliberately excluded. |
-| Landing and recovery | `SpeedFinish`, `FinishStroke`, `ClutchFinish`, `LandingPreview` | Only a conservative F3 OCR descent/landing estimate and one bounded emergency attempt exist. They are not equivalent to the source's collision-aware recovery solver. |
-| Live world interaction | Minecraft raycast, `BlockHitResult`, block states, player bounding boxes and interaction context in `SprintBridge` | Not available to the Windows-only process. F3 OCR is not a substitute for these APIs. |
+| Upstream area | External project status |
+| --- | --- |
+| Placement patterns and support faces | Limited geometry/state-machine adaptation in `core/speed_telly.py`. |
+| TurnPath / SpeedPitch / FlatLine | Deterministic yaw and pitch comfort curves added; no game-tick sampling or adaptive velocity carry-over. |
+| BridgeCycle / SprintBridge movement | Not faithfully portable without authoritative player velocity, grounded state, and client tick timing. |
+| ClickCadence / AimRandom | Excluded; no randomized input concealment. |
+| Finish / Clutch / LandingPreview | Existing F3 OCR landing estimate remains heuristic, not equivalent to collision-aware game logic. |
+| Raycast / block state / collision boxes | Not available to this Windows-only process. |
 
-## Camera motion added in this update
+## Important limitations
 
-`core/camera_motion.py` provides a deterministic quintic smoothstep curve:
-- Starts and ends with zero velocity and acceleration.
-- Produces monotonic interpolation between the requested camera offsets.
-- Splits the total movement into integer mouse deltas whose sum exactly matches the requested offset.
-- Has bounded step counts and finite-value validation.
-- Uses no random offsets, randomized pauses, or randomized click timing.
+The external process cannot observe the original mod's authoritative player velocity, collision boxes, raycast hit results, interaction context, or resulting world block state. F3 OCR and screenshots cannot replace those APIs. The curves improve movement continuity only; they do not make placement, bridging, landing, or recovery reliable across Minecraft versions.
 
-The external autopilot uses this primitive for camera comfort. It is not described as human-input simulation and must not be used or marketed as anti-cheat concealment.
+Normal Telly remains separate. Speed Telly remains a guided workflow with explicit placement confirmation. No memory reading, code injection, hidden companion mod, or anti-cheat bypass is introduced.
 
-## Why the full mod cannot be claimed as integrated
+## Validation
 
-The upstream mod makes decisions from in-process Minecraft state: actual player velocity, tick/render timing, raycast hit results, collision boxes, placement context and resulting block states. The Windows controller sees rendered pixels and optional F3 OCR and sends ordinary desktop input. Those sources do not expose the same information, so copying upstream timings into the desktop app would not recreate its algorithm or make it reliable across Minecraft versions.
-
-A faithful full port would require a permitted, version-matched source of authoritative game state. Without that, the app must remain explicit about unavailable state and stop rather than guess.
-
-## Preserved constraints
-
-- Normal Telly remains separate and is not removed.
-- Speed Telly geometry/guided workflow remains separate from the legacy timed sequencer.
-- No memory reading, code injection, hidden helper mod, or anti-cheat bypass is introduced.
-- Preserve upstream attribution and GPL-3.0-only notices for any derivative redistribution.
-
-## Validation still required
-
-Run the repository's full pytest suite and Windows x64 build in GitHub Actions. Camera interpolation unit tests cover endpoint behavior, monotonicity, finite values, bounded steps and exact accumulated mouse displacement. This does not validate in-game placement, jump physics, landing or compatibility with every Minecraft client.
+Unit tests cover curve endpoints, monotonicity, determinism, bounded bias, exact accumulated mouse displacement, and existing interpolation behavior. A passing CI build does not constitute in-game validation.
