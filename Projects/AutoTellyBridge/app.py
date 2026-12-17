@@ -15,6 +15,7 @@ from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
 from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
+from core.distance import EdgeDistanceCalibrator
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -42,6 +43,10 @@ class App:
         self.engine = BridgeEngine(self.on_status)
         self.guided_session = None
         self.edge_tracker = EdgeMotionTracker()
+        self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
+        self.distance_point_a = tk.DoubleVar(value=2.0)
+        self.distance_point_b = tk.DoubleVar(value=6.0)
+        self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
         self.edge_monitor_running = False
         self.track_f3_position = tk.BooleanVar(value=False)
         self._build_ui()
@@ -154,7 +159,17 @@ class App:
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
         ttk.Checkbutton(misc, text="Read player XYZ from F3 overlay (optional Tesseract OCR)", variable=self.track_f3_position).pack(anchor="w", pady=(6, 0))
         ttk.Label(misc, text="Enable F3 in Minecraft. XYZ tracking estimates vertical speed from successive readings. Install Tesseract OCR and Python pytesseract for this option.", style="Sub.TLabel", wraplength=490).pack(anchor="w")
-        ttk.Label(misc, text="Edge position remains screen-space only; exact block-to-player distance and 3-D edge coordinates are not inferred.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(6, 0))
+        ttk.Label(misc, text="EDGE DISTANCE CALIBRATION (same flat platform, same FOV/camera pitch)", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
+        calrow = ttk.Frame(misc); calrow.pack(fill="x")
+        ttk.Label(calrow, text="Point A: known blocks").pack(side="left")
+        ttk.Spinbox(calrow, textvariable=self.distance_point_a, from_=0.5, to=40, increment=0.5, width=6).pack(side="left", padx=5)
+        ttk.Button(calrow, text="Capture A", command=lambda: self.capture_distance_point("a")).pack(side="left", padx=4)
+        calrow2 = ttk.Frame(misc); calrow2.pack(fill="x", pady=(4, 0))
+        ttk.Label(calrow2, text="Point B: known blocks").pack(side="left")
+        ttk.Spinbox(calrow2, textvariable=self.distance_point_b, from_=0.5, to=40, increment=0.5, width=6).pack(side="left", padx=5)
+        ttk.Button(calrow2, text="Capture B", command=lambda: self.capture_distance_point("b")).pack(side="left", padx=4)
+        ttk.Label(misc, textvariable=self.distance_status, style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(5, 0))
+        ttk.Label(misc, text="Calibrated estimate only: requires two manually measured distances to the SAME visible edge, fixed FOV/pitch, level ground and unchanged resolution. Not a world-coordinate measurement.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(4, 0))
         ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
@@ -214,7 +229,8 @@ class App:
                     "turn_pixels": int(self.turn_pixels.get()),
                     "pitch_pixels": int(self.pitch_pixels.get()),
                     "jump_ms": int(self.jump_ms.get()),
-                    "telly_blocks": int(self.blocks_per_turn.get())}
+                    "telly_blocks": int(self.blocks_per_turn.get()),
+                    "edge_distance_calibration": self.distance_calibrator.to_dict()}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
@@ -257,6 +273,25 @@ class App:
         threading.Thread(target=worker, daemon=True,
                          name="MinecraftScreenObserver").start()
 
+    def capture_distance_point(self, label):
+        try:
+            known = float(self.distance_point_a.get() if label == "a" else self.distance_point_b.get())
+            if not 0.25 <= known <= 40:
+                raise ValueError("Known distance must be between 0.25 and 40 blocks.")
+            frame = capture_game_frame()
+            from core.vision import analyze_frame
+            result = analyze_frame(frame)
+            if not result.get("detected") or not result.get("center"):
+                raise RuntimeError("No suitable edge candidate found. Aim at one clear platform edge.")
+            y = int(result["center"][1])
+            self.distance_calibrator.set_point(label, y, known, frame.shape[1], frame.shape[0])
+            if self.distance_calibrator.ready:
+                self.distance_calibrator.fit()
+            self.distance_status.set(self.distance_calibrator.status())
+            messagebox.showinfo("Distance calibration", f"Captured point {label.upper()} at screen Y={y}.\n{self.distance_calibrator.status()}")
+        except Exception as exc:
+            messagebox.showwarning("Distance calibration", str(exc))
+
     def start_edge_monitor(self):
         if self.edge_monitor_running:
             return
@@ -295,6 +330,11 @@ class App:
                     message = f"EDGE: {result['state']} | no candidate | flowY {result['median_vertical_flow']:.1f}"
                 if result["possible_fall_or_camera_motion"]:
                     message += " | WARNING: possible fall OR camera movement"
+                if result.get("center") and self.distance_calibrator.ready:
+                    estimate = self.distance_calibrator.estimate(result["center"][1], frame.shape[1], frame.shape[0])
+                    message += f" | edge distance ≈ {estimate:.1f} blocks (calibrated)"
+                elif result.get("center"):
+                    message += " | edge distance: calibrate A+B"
                 message += player_text
                 if use_f3 and "falling=True" in player_text:
                     message += " | F3 FALL WARNING"
