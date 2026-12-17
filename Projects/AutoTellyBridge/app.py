@@ -169,6 +169,12 @@ class App:
             messagebox.showerror("Settings", str(exc))
 
     def start(self):
+        if not self.forward_confirm.get() or not self.safe_world_confirm.get():
+            messagebox.showwarning(
+                "Safety confirmation",
+                "Confirm the forward direction and that this is a private/offline world "
+                "where automation is explicitly permitted before starting input.")
+            return
         try:
             cfg = self.config()
         except (ValueError, tk.TclError) as exc:
