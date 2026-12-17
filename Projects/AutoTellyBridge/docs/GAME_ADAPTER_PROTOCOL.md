@@ -72,3 +72,13 @@ Reviewed upstream Speed Telly source versions: 1.8.9 (Forge) and 1.21.11 (Fabric
 Still required before live use: a version-specific in-game adapter that collects these values from supported Minecraft APIs and dispatches movement/camera/placement actions at the matching tick/sample rate. No such adapter or transport is included. OCR/screenshots cannot supply collision geometry, raycast truth or placement confirmation. Do not claim gameplay completion until the adapter and private/offline runtime tests exist.
 
 The adapter must not use process-memory reads, injection or anti-cheat bypass.
+
+## Local transport
+
+`core/adapter_transport.py` accepts one JSON object per line over a TCP
+socket bound only to `127.0.0.1`. Messages are capped at 64 KiB and validated
+before the callback receives a `MinecraftSnapshot`. Any invalid payload or
+callback error closes the logical session. The transport does not authenticate
+an adapter process; run it only when the local adapter is trusted and the user
+has explicitly enabled the integration. It is not currently started by the
+GUI and no game-side adapter is supplied.
