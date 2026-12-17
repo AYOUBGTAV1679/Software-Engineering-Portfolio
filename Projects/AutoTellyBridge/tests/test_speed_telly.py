@@ -42,6 +42,18 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         seq.use_sent()
         with self.assertRaises(RuntimeError): seq.use_sent()
 
+    def test_missing_hit_face_requires_explicit_manual_confirmation(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=2)
+        seq.arm((5, 70, 9), "north", "flat4")
+        target = {"x":5,"y":70,"z":9,"face":None}
+        first = seq.observe_support(target)
+        self.assertFalse(first["ready_to_place"])
+        second = seq.observe_support(target, manual_face_confirmed=True)
+        self.assertFalse(second["ready_to_place"])
+        third = seq.observe_support(target, manual_face_confirmed=True)
+        self.assertTrue(third["ready_to_place"])
+        self.assertTrue(third["manual_face_confirmation_used"])
+
     def test_block_requires_correct_coordinate_type_and_stability(self):
         seq = SpeedTellyPlacementSequence(stable_samples=2)
         seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
