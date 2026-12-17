@@ -139,7 +139,7 @@ class SpeedTellyPlacementSequence:
             "expected_destination": face.destination if face else None,
         }
 
-    def observe_support(self, target: dict) -> dict:
+    def observe_support(self, target: dict, manual_face_confirmed: bool = False) -> dict:
         if self.state not in {"awaiting_support_aim", "ready_to_place"}:
             return {**self.snapshot(), "ready_to_place": False}
         face = self.current
@@ -152,7 +152,8 @@ class SpeedTellyPlacementSequence:
         except (KeyError, TypeError, ValueError):
             anchor, hit_face = None, ""
         signature = (anchor, hit_face)
-        matches = anchor == face.anchor and hit_face == face.face
+        face_matches = hit_face == face.face or (not hit_face and bool(manual_face_confirmed))
+        matches = anchor == face.anchor and face_matches
         if matches and signature == self._support_signature:
             self._support_samples += 1
         elif matches:
@@ -166,6 +167,7 @@ class SpeedTellyPlacementSequence:
         return {**self.snapshot(), "ready_to_place": ready,
                 "support_samples": self._support_samples,
                 "required_samples": self.stable_samples,
+                "manual_face_confirmation_used": bool(not hit_face and manual_face_confirmed),
                 "observed_anchor": anchor, "observed_face": hit_face}
 
     def use_sent(self) -> dict:
