@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
 from core.vision import analyze_frame, EdgeMotionTracker, parse_f3_coordinates, select_temporal_candidate
 
@@ -46,6 +47,29 @@ class VisionFrameTests(unittest.TestCase):
         self.assertIsNone(chosen)
         self.assertIsNone(distance)
         self.assertEqual(selection, "no_candidate")
+
+
+    def test_reacquired_edge_is_not_marked_safe_or_near(self):
+        tracker = EdgeMotionTracker(max_jump_pixels=100)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        def result_at(center):
+            candidate = {"center": center, "score": .9,
+                         "line": (center[0]-100, center[1], center[0]+100, center[1]),
+                         "screen_offset": (center[0]-640, center[1]-360)}
+            return {"detected": True, "score": .9, "line": candidate["line"],
+                    "center": center, "screen_offset": candidate["screen_offset"],
+                    "candidates": [candidate], "frame_size": (1280, 720)}
+        with patch("core.vision.analyze_frame", side_effect=[
+            result_at((400, 400)), result_at((400, 680))
+        ]):
+            tracker.update(frame)
+            reacquired = tracker.update(frame)
+        self.assertEqual(reacquired["tracking_selection"], "reacquired_best_candidate")
+        self.assertTrue(reacquired["tracking_reacquired"])
+        self.assertFalse(reacquired["stable"])
+        self.assertFalse(reacquired["edge_action_safe"])
+        self.assertFalse(reacquired["edge_near_screen_bottom"])
+        self.assertEqual(reacquired["state"], "EDGE_REACQUIRED_UNTRUSTED")
 
     def test_f3_xyz_parser_reads_negative_and_decimal_coordinates(self):
         coords=parse_f3_coordinates("XYZ: -12.375 / 64.000 / 105.5")
