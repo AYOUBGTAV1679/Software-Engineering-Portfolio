@@ -40,7 +40,7 @@ class AdapterTransportTests(unittest.TestCase):
         host, port = transport.start()
         try:
             bad = snapshot_payload()
-            bad["tick"] = 9
+            bad["protocol_version"] = 99
             with socket.create_connection((host, port), timeout=2) as sock:
                 sock.sendall((json.dumps(bad) + "\n").encode())
                 reply = json.loads(sock.makefile("rb").readline())
