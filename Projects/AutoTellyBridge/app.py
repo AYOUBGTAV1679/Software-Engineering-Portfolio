@@ -21,6 +21,7 @@ from core.world_state import WorldStateTracker
 from core.targeting import read_targeted_block, TargetPlacementVerifier
 from core.speed_telly import build_plan, SpeedTellyPlacementSequence
 from core.autopilot import ExternalTellyPilot, PilotConfig
+from core.camera_motion import comfort_profile
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -151,6 +152,11 @@ class App:
         ttk.Checkbutton(auto, text="Camera movement (prototype)", variable=self.camera).pack(anchor="w")
         self.camera_smooth_steps = tk.IntVar(value=self.values.get("camera_smooth_steps", 16))
         self.camera_move_duration_ms = tk.IntVar(value=self.values.get("camera_move_duration_ms", 240))
+        self.camera_profile = tk.StringVar(value=self.values.get("camera_profile", "balanced"))
+        ttk.Label(auto, text="Camera comfort preset").pack(anchor="w", pady=(7, 0))
+        ttk.Combobox(auto, textvariable=self.camera_profile, state="readonly",
+                     values=("responsive", "balanced", "gentle")).pack(anchor="w", fill="x")
+        ttk.Button(auto, text="Apply camera preset", command=self.apply_camera_profile).pack(anchor="w", pady=(3, 4))
         ttk.Label(auto, text="Smooth camera interpolation steps (4-40)").pack(anchor="w", pady=(7, 0))
         ttk.Spinbox(auto, textvariable=self.camera_smooth_steps,
                     from_=4, to=40, increment=1, width=10).pack(anchor="w")
@@ -507,6 +513,7 @@ class App:
                     "jump_ms": int(self.jump_ms.get()),
                     "camera_smooth_steps": int(self.camera_smooth_steps.get()),
                     "camera_move_duration_ms": int(self.camera_move_duration_ms.get()),
+                    "camera_profile": self.camera_profile.get(),
                     "telly_blocks": int(self.blocks_per_turn.get()),
                     "edge_distance_calibration": self.distance_calibrator.to_dict()}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
