@@ -30,6 +30,7 @@ class PilotConfig:
     landing_timeout_ms: int = 2600
     landing_stable_samples: int = 4
     landing_velocity_limit: float = 0.65
+    landing_position_tolerance: float = 0.08
 
 
 class ExternalTellyPilot:
@@ -117,7 +118,8 @@ class ExternalTellyPilot:
         """
         self._set_phase("landing_check", "Checking for descent and a stable landing; next cycle is locked.")
         self._saw_descent = False
-        stable = 0
+        stable_y = []
+        required_stable = max(3, self.cfg.landing_stable_samples)
         deadline = time.perf_counter() + max(0.8, self.cfg.landing_timeout_ms / 1000.0)
         next_sample = 0.0
         while time.perf_counter() < deadline and self._guard():
@@ -132,13 +134,18 @@ class ExternalTellyPilot:
                 velocity = self._last_velocity
                 if velocity is not None and velocity < -1.0:
                     self._saw_descent = True
-                if self._saw_descent and velocity is not None and abs(velocity) <= abs(self.cfg.landing_velocity_limit):
-                    stable += 1
-                    if stable >= max(3, self.cfg.landing_stable_samples):
-                        self._set_phase("landed", "Stable landing trend detected; next cycle may begin.")
+                if (self._saw_descent and velocity is not None
+                        and abs(velocity) <= abs(self.cfg.landing_velocity_limit)
+                        and self._previous_y is not None):
+                    stable_y.append(self._previous_y)
+                    if len(stable_y) > required_stable:
+                        stable_y.pop(0)
+                    if (len(stable_y) >= required_stable
+                            and max(stable_y) - min(stable_y) <= abs(self.cfg.landing_position_tolerance)):
+                        self._set_phase("landed", "Stable descent-to-position trend detected; next cycle may begin.")
                         return True
                 else:
-                    stable = 0
+                    stable_y.clear()
             self.stop_event.wait(0.02)
         if not self.stop_event.is_set():
             if self._saw_descent and (self._last_velocity is None or self._last_velocity < -1.0):
