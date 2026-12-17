@@ -24,7 +24,7 @@ These are independently implemented comfort trajectories inspired by the broad t
 | Finish / Clutch / LandingPreview | Existing F3 OCR landing estimate remains heuristic, not equivalent to collision-aware game logic. |
 | Raycast / block state / collision boxes | Not available to this Windows-only process. |
 
-## Important limitations
+## Recovery and cycle gating\n\nA dedicated `RecoveryMonitor` now requires a downward trend followed by multiple stable F3 Y samples over a minimum duration before the next cycle can unlock. Invalid OCR values and stale sampling gaps reset the evidence. This is still a coordinate trend, not proof of grounded state or collision resolution. If the landing trend is not confirmed, the pilot stops instead of beginning another cycle.\n\n## Important limitations
 
 The external process cannot observe the original mod's authoritative player velocity, collision boxes, raycast hit results, interaction context, or resulting world block state. F3 OCR and screenshots cannot replace those APIs. The curves improve movement continuity only; they do not make placement, bridging, landing, or recovery reliable across Minecraft versions.
 
