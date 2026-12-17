@@ -498,6 +498,15 @@ class App:
             max(0, min(500, int(self.pitch_pixels.get()))),
             max(30, min(250, round(1000 / max(1.0, float(self.cps.get()))))), 120)
 
+    def apply_camera_profile(self):
+        try:
+            steps, duration = comfort_profile(self.camera_profile.get())
+            self.camera_smooth_steps.set(steps)
+            self.camera_move_duration_ms.set(duration)
+            self.status.set(f"Status: CAMERA PRESET {self.camera_profile.get().upper()} APPLIED")
+        except ValueError as exc:
+            messagebox.showwarning("Camera preset", str(exc))
+
     def save(self):
         try:
             cfg = self.config()
