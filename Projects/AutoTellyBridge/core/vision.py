@@ -48,6 +48,29 @@ def analyze_frame(frame):
         "screen_offset":best["screen_offset"] if best else None,"candidates":candidates[:8],
         "frame_size":(w,h)}
 
+def select_temporal_candidate(candidates, previous_center, max_jump_pixels=180):
+    """Associate a frame's edge candidates with the prior center.
+
+    Returns (candidate, distance, selection). A missing association deliberately
+    falls back to the frame's strongest candidate and marks it as a reacquisition.
+    """
+    if not candidates:
+        return None, None, "no_candidate"
+    if previous_center is None:
+        return candidates[0], None, "initial_best_candidate"
+    px, py = previous_center
+    ranked = []
+    for candidate in candidates:
+        cx, cy = candidate["center"]
+        distance = math.hypot(cx - px, cy - py)
+        if distance <= float(max_jump_pixels):
+            ranked.append((distance - candidate["score"] * 12.0, distance, candidate))
+    if not ranked:
+        return candidates[0], None, "reacquired_best_candidate"
+    _, distance, candidate = min(ranked, key=lambda item: item[0])
+    return candidate, round(distance, 1), "nearest_previous_candidate"
+
+
 class EdgeMotionTracker:
     """Tracks a temporally associated edge candidate and optical flow in screen coordinates."""
     def __init__(self,history=6,near_pixels=95,max_jump_pixels=180):
@@ -77,30 +100,18 @@ class EdgeMotionTracker:
                 "position_source":"Minecraft F3 XYZ OCR"}
     def update(self,frame):
         cv2,np=_deps(); result=analyze_frame(frame); h,w=frame.shape[:2]
-        # Prefer the candidate nearest the previous edge instead of switching
-        # to a different, stronger line elsewhere in the scene.
-        candidates=result.get("candidates", [])
-        if self.previous_center is not None and candidates:
-            px,py=self.previous_center
-            ranked=[]
-            for candidate in candidates:
-                cx,cy=candidate["center"]
-                distance=math.hypot(cx-px,cy-py)
-                if distance <= self.max_jump_pixels:
-                    ranked.append((distance - candidate["score"]*12.0, candidate))
-            if ranked:
-                chosen=min(ranked,key=lambda item:item[0])[1]
-                result.update({"detected":True,"score":chosen["score"],
-                    "line":chosen["line"],"center":chosen["center"],
-                    "screen_offset":chosen["screen_offset"],
-                    "association_distance":round(math.hypot(chosen["center"][0]-px,chosen["center"][1]-py),1),
-                    "tracking_selection":"nearest_previous_candidate"})
-            else:
-                result["association_distance"]=None
-                result["tracking_selection"]="reacquired_best_candidate"
+        # Prefer temporal continuity over switching to an unrelated stronger line.
+        chosen, association_distance, selection = select_temporal_candidate(
+            result.get("candidates", []), self.previous_center, self.max_jump_pixels)
+        if chosen is None:
+            result.update({"detected":False,"score":0.0,"line":None,
+                "center":None,"screen_offset":None})
         else:
-            result["association_distance"]=None
-            result["tracking_selection"]="initial_best_candidate"
+            result.update({"detected":True,"score":chosen["score"],
+                "line":chosen["line"],"center":chosen["center"],
+                "screen_offset":chosen["screen_offset"]})
+        result["association_distance"] = association_distance
+        result["tracking_selection"] = selection
         self.previous_center=result["center"] if result["detected"] else None
         gray=cv2.cvtColor(frame[:,:,:3],cv2.COLOR_BGR2GRAY)
         flow_y=motion=0.
