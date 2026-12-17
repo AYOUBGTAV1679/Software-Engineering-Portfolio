@@ -13,7 +13,8 @@ from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
-from core.vision import analyze_game_view, VisionUnavailable\nfrom core.planner import GuidedBridgeSession
+from core.vision import analyze_game_view, VisionUnavailable
+from core.planner import GuidedBridgeSession
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
