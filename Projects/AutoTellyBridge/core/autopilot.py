@@ -1,8 +1,8 @@
-"""Experimental external Telly autopilot.
+"""External Windows Telly controller with calibrated camera phases and landing guard.
 
-Uses ordinary Win32 input and optional F3 OCR only. It cannot inspect Minecraft
-world state; timed placement and fall-clutch actions are best-effort heuristics.
-Use only in a private test world with a solid block stack selected.
+This is desktop input automation, not an in-process Minecraft client. It uses
+F3 OCR as an imperfect motion signal; it cannot guarantee block placement,
+landing, or clutch success. Test only in a private world on a large platform.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import threading
 import time
 
 from . import win_input as inp
-from .vision import capture_game_frame, read_f3_coordinates, VisionUnavailable
+from .vision import capture_game_frame, read_f3_coordinates
 
 
 @dataclass
@@ -27,10 +27,13 @@ class PilotConfig:
     fall_velocity_threshold: float = 5.0
     fall_samples: int = 2
     clutch_duration_ms: int = 700
+    landing_timeout_ms: int = 2600
+    landing_stable_samples: int = 4
+    landing_velocity_limit: float = 0.65
 
 
 class ExternalTellyPilot:
-    """Calibrated timed cycle with OCR fall monitor and bounded emergency clutch."""
+    """Runs bounded jump/turn/aim/place/return phases and verifies a stable landing trend."""
 
     def __init__(self, config: PilotConfig, callback=None):
         self.cfg = config
@@ -42,9 +45,16 @@ class ExternalTellyPilot:
         self._previous_t = None
         self._fall_samples = 0
         self._clutch_used = False
+        self._last_velocity = None
+        self._saw_descent = False
+        self.phase = "stopped"
 
     def _status(self, message):
         self.callback(message)
+
+    def _set_phase(self, phase, message):
+        self.phase = phase
+        self._status(message)
 
     def _guard(self):
         if self.stop_event.is_set():
@@ -59,6 +69,30 @@ class ExternalTellyPilot:
             return False
         return True
 
+    def _sample_fall(self):
+        """Return True only after repeated fast downward F3-coordinate samples."""
+        try:
+            frame = capture_game_frame(self.cfg.hwnd)
+            pos = read_f3_coordinates(frame)
+            y = float(pos["y"])
+        except Exception as exc:
+            self.stop_event.set()
+            self._status(f"F3 OCR lost; stopping automation: {exc}")
+            return False
+        now = time.perf_counter()
+        if self._previous_y is not None and self._previous_t is not None:
+            dt = max(0.01, now - self._previous_t)
+            self._last_velocity = (y - self._previous_y) / dt
+            if self._last_velocity <= -abs(self.cfg.fall_velocity_threshold):
+                self._fall_samples += 1
+                self._saw_descent = True
+            else:
+                self._fall_samples = 0
+                if self._last_velocity < -1.0:
+                    self._saw_descent = True
+        self._previous_y, self._previous_t = y, now
+        return self._fall_samples >= max(2, self.cfg.fall_samples)
+
     def _wait(self, milliseconds, monitor_fall=True):
         end = time.perf_counter() + max(0, milliseconds) / 1000.0
         next_sample = 0.0
@@ -69,41 +103,64 @@ class ExternalTellyPilot:
                 if self._sample_fall():
                     self._emergency_clutch()
                     return False
+                if self.stop_event.is_set():
+                    return False
             self.stop_event.wait(min(0.015, max(0.0, end - time.perf_counter())))
         return self._guard()
 
-    def _sample_fall(self):
-        try:
-            frame = capture_game_frame(self.cfg.hwnd)
-            pos = read_f3_coordinates(frame)
-        except Exception as exc:
-            # Never continue moving without a functioning fall monitor.
-            self.stop_event.set()
-            self._status(f"F3 OCR lost; stopping automation: {exc}")
-            return False
-        now = time.perf_counter()
-        if self._previous_y is not None and self._previous_t is not None:
-            dt = max(0.01, now - self._previous_t)
-            velocity = (pos["y"] - self._previous_y) / dt
-            if velocity <= -abs(self.cfg.fall_velocity_threshold):
-                self._fall_samples += 1
+    def _wait_for_landing(self):
+        """Require descent followed by several near-stationary F3 samples.
+
+        A quiet jump apex is not accepted as a landing: downward motion must
+        have been observed first. If the window expires, the caller stops or
+        attempts the one-shot clutch rather than starting another cycle.
+        """
+        self._set_phase("landing_check", "Checking for descent and a stable landing; next cycle is locked.")
+        self._saw_descent = False
+        stable = 0
+        deadline = time.perf_counter() + max(0.8, self.cfg.landing_timeout_ms / 1000.0)
+        next_sample = 0.0
+        while time.perf_counter() < deadline and self._guard():
+            now = time.perf_counter()
+            if now >= next_sample:
+                next_sample = now + 0.13
+                if self._sample_fall():
+                    self._emergency_clutch()
+                    return False
+                if self.stop_event.is_set():
+                    return False
+                velocity = self._last_velocity
+                if velocity is not None and velocity < -1.0:
+                    self._saw_descent = True
+                if self._saw_descent and velocity is not None and abs(velocity) <= abs(self.cfg.landing_velocity_limit):
+                    stable += 1
+                    if stable >= max(3, self.cfg.landing_stable_samples):
+                        self._set_phase("landed", "Stable landing trend detected; next cycle may begin.")
+                        return True
+                else:
+                    stable = 0
+            self.stop_event.wait(0.02)
+        if not self.stop_event.is_set():
+            if self._saw_descent and (self._last_velocity is None or self._last_velocity < -1.0):
+                self._status("Landing not confirmed and descent continues: attempting one emergency clutch.")
+                self._emergency_clutch()
             else:
-                self._fall_samples = 0
-        self._previous_y, self._previous_t = pos["y"], now
-        return self._fall_samples >= max(2, self.cfg.fall_samples)
+                self.stop_event.set()
+                self._status("Landing not confirmed: stopping without starting another cycle.")
+        return False
 
     def _emergency_clutch(self):
         if self._clutch_used or self.stop_event.is_set():
             self.stop_event.set()
             return
         self._clutch_used = True
-        self._status("FALL DETECTED: attempting one bounded block-clutch; verify solid blocks are selected.")
+        self._set_phase("clutch", "FALL DETECTED: one bounded downward-aim block-clutch attempt.")
         inp.release_all()
         try:
-            # The player must have a solid block selected and a calibrated downward
-            # pitch. This is an emergency attempt, not a guaranteed save.
-            inp.mouse_move_relative(0, self.cfg.pitch_down_counts)
-            deadline = time.perf_counter() + self.cfg.clutch_duration_ms / 1000.0
+            if not self._guard():
+                return
+            inp.mouse_move_relative(0, max(0, self.cfg.pitch_down_counts))
+            deadline = time.perf_counter() + max(150, self.cfg.clutch_duration_ms) / 1000.0
             clicks = 0
             while time.perf_counter() < deadline and clicks < 12 and self._guard():
                 inp.right_click()
@@ -114,15 +171,18 @@ class ExternalTellyPilot:
         finally:
             inp.release_all()
             self.stop_event.set()
-            self._status("CLUTCH FINISHED: automation stopped; check whether the player survived.")
+            self._status("CLUTCH ATTEMPT FINISHED: automation stopped; survival is not verified.")
 
     def start(self):
         if self.running:
             return False
         self.stop_event.clear()
         self._previous_y = self._previous_t = None
+        self._last_velocity = None
         self._fall_samples = 0
+        self._saw_descent = False
         self._clutch_used = False
+        self.phase = "starting"
         self.running = True
         self.thread = threading.Thread(target=self._run, daemon=True, name="ExternalTellyAutopilot")
         self.thread.start()
@@ -135,11 +195,10 @@ class ExternalTellyPilot:
     def _run(self):
         cfg = self.cfg
         try:
-            self._status("AUTOPILOT: starting calibrated sprint-jump.")
             for cycle in range(max(1, min(20, cfg.cycles))):
                 if not self._guard():
                     break
-                self._status(f"Cycle {cycle + 1}/{cfg.cycles}: sprint-jump.")
+                self._set_phase("jump", f"Cycle {cycle + 1}/{cfg.cycles}: sprint-jump.")
                 inp.key_down(inp.VK_W)
                 if cfg.sprint:
                     inp.key_down(inp.VK_CTRL)
@@ -148,14 +207,18 @@ class ExternalTellyPilot:
                     break
                 inp.key_up(inp.VK_SPACE)
                 inp.key_up(inp.VK_W)
-                inp.key_up(inp.VK_CTRL)
-                self._status("Turning 180 degrees.")
+                if cfg.sprint:
+                    inp.key_up(inp.VK_CTRL)
+
+                self._set_phase("camera_turn", "Camera: calibrated 180-degree turn.")
                 inp.mouse_move_relative(cfg.turn_180_counts, 0)
-                if not self._wait(90):
+                if not self._wait(100):
                     break
-                self._status("Aiming down and placing calibrated burst.")
+
+                self._set_phase("aim_and_place", "Camera: calibrated downward aim; placing bounded block burst.")
                 inp.key_down(inp.VK_S)
-                inp.mouse_move_relative(0, cfg.pitch_down_counts)
+                if cfg.pitch_down_counts:
+                    inp.mouse_move_relative(0, cfg.pitch_down_counts)
                 for _ in range(max(1, min(12, cfg.blocks_per_burst))):
                     if not self._guard():
                         break
@@ -165,18 +228,24 @@ class ExternalTellyPilot:
                 inp.key_up(inp.VK_S)
                 if self.stop_event.is_set():
                     break
-                # Restore the original pitch before restoring yaw.
-                inp.mouse_move_relative(0, -cfg.pitch_down_counts)
-                self._status("Returning camera to forward direction.")
+
+                self._set_phase("camera_restore", "Restoring camera pitch and forward yaw.")
+                if cfg.pitch_down_counts:
+                    inp.mouse_move_relative(0, -cfg.pitch_down_counts)
                 inp.mouse_move_relative(-cfg.turn_180_counts, 0)
-                if not self._wait(180):
+                if not self._wait(160):
                     break
+
+                if not self._wait_for_landing():
+                    break
+
             if not self.stop_event.is_set():
-                self._status("Timed cycles complete. Placement and landing must be checked in-game.")
+                self._set_phase("complete", "Cycles finished with stable F3 landing checks. Verify every block in-game.")
         except Exception as exc:
+            self.stop_event.set()
             self._status(f"AUTOPILOT ERROR: {exc}")
         finally:
             inp.release_all()
             self.running = False
-            if self.stop_event.is_set() and not self._clutch_used:
+            if self.stop_event.is_set() and not self._clutch_used and self.phase != "complete":
                 self._status("AUTOPILOT STOPPED; all held inputs released.")
