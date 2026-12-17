@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import secrets
 import socketserver
 import threading
@@ -16,6 +17,7 @@ from .game_adapter import AdapterSession, MinecraftSnapshot
 
 MAX_MESSAGE_BYTES = 64 * 1024
 HANDSHAKE_TIMEOUT_SECONDS = 5
+DEFAULT_PRODUCER_TIMEOUT_SECONDS = 2.0
 
 
 class _Handler(socketserver.StreamRequestHandler):
@@ -37,7 +39,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 self.wfile.write(b'{"ok":false,"error":"authentication failed"}\n')
                 return
             self.wfile.write(b'{"ok":true,"authenticated":true}\n')
-            self.request.settimeout(None)
+            self.request.settimeout(owner.producer_timeout_seconds)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return
 
@@ -47,7 +49,10 @@ class _Handler(socketserver.StreamRequestHandler):
             return
         try:
             while True:
-                raw = self.rfile.readline(MAX_MESSAGE_BYTES + 1)
+                try:
+                    raw = self.rfile.readline(MAX_MESSAGE_BYTES + 1)
+                except (OSError, TimeoutError):
+                    return
                 if not raw:
                     return
                 if len(raw) > MAX_MESSAGE_BYTES:
@@ -86,11 +91,14 @@ class _LoopbackServer(socketserver.ThreadingTCPServer):
 class AdapterTransport:
     """Owns a loopback server, one-time session token, and ordered snapshot session."""
 
-    def __init__(self, game_version: str, on_snapshot: Callable[[MinecraftSnapshot], None], on_stopped: Optional[Callable[[], None]] = None):
+    def __init__(self, game_version: str, on_snapshot: Callable[[MinecraftSnapshot], None], on_stopped: Optional[Callable[[], None]] = None, producer_timeout_seconds: float = DEFAULT_PRODUCER_TIMEOUT_SECONDS):
         if not callable(on_snapshot):
             raise TypeError("on_snapshot must be callable")
         if on_stopped is not None and not callable(on_stopped):
             raise TypeError("on_stopped must be callable")
+        if isinstance(producer_timeout_seconds, bool) or not isinstance(producer_timeout_seconds, (int, float)) or not math.isfinite(producer_timeout_seconds) or producer_timeout_seconds <= 0:
+            raise ValueError("producer_timeout_seconds must be a positive finite number")
+        self.producer_timeout_seconds = float(producer_timeout_seconds)
         self.session = AdapterSession(game_version)
         self.on_snapshot = on_snapshot
         self.on_stopped = on_stopped or (lambda: None)
