@@ -77,12 +77,16 @@ The adapter must not use process-memory reads, injection or anti-cheat bypass.
 ## Local transport
 
 `core/adapter_transport.py` accepts one JSON object per line over a TCP
-socket bound only to `127.0.0.1`. Messages are capped at 64 KiB and validated
-before the callback receives a `MinecraftSnapshot`. Any invalid payload or
-callback error closes the logical session. The transport does not authenticate
-an adapter process; run it only when the local adapter is trusted and the user
-has explicitly enabled the integration. It is not currently started by the
-GUI and no game-side adapter is supplied.
+socket bound only to `127.0.0.1`. Each start creates a fresh random session
+token. The adapter must first send `{"token":"<session-token>"}` and receive
+an authentication acknowledgement before sending snapshots. Only one
+authenticated producer may own the ordered tick stream; unauthenticated
+connections cannot invalidate the active session. Messages are capped at
+64 KiB and validated before the callback receives a `MinecraftSnapshot`.
+Invalid payloads or callback errors stop the logical session. The token is
+local-session authentication, not a defense against malware already running
+with the same user's permissions. The transport is not currently started by
+the GUI and no game-side adapter is supplied.
 
 
 ## Snapshot-to-engine runtime
