@@ -29,8 +29,8 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Auto Telly Bridge — External Controller")
-        root.geometry("620x620")
-        root.minsize(580, 580)
+        root.geometry("660x800")
+        root.minsize(620, 740)
         root.configure(bg="#10151d")
         self.values = DEFAULTS.copy()
         try:
@@ -130,7 +130,7 @@ class App:
             side="left", expand=True, fill="x", padx=(0, 3))
         ttk.Button(buttons, text="Check edge", command=self.guided_edge).pack(
             side="left", expand=True, fill="x", padx=3)
-        ttk.Button(buttons, text="Confirm block", command=self.guided_block).pack(
+        ttk.Button(buttons, text="Confirm edge / block", command=self.guided_block).pack(
             side="left", expand=True, fill="x", padx=3)
         ttk.Button(buttons, text="Abort", command=self.guided_abort).pack(
             side="left", expand=True, fill="x", padx=(3, 0))
