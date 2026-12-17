@@ -34,16 +34,16 @@ class _Handler(socketserver.StreamRequestHandler):
             if not isinstance(supplied, str) or not hmac.compare_digest(
                 supplied, owner.auth_token
             ):
-                self.wfile.write(b'{"ok":false,"error":"authentication failed"}\\n')
+                self.wfile.write(b'{"ok":false,"error":"authentication failed"}\n')
                 return
-            self.wfile.write(b'{"ok":true,"authenticated":true}\\n')
+            self.wfile.write(b'{"ok":true,"authenticated":true}\n')
             self.request.settimeout(None)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return
 
         # Exactly one authenticated producer may own the ordered tick stream.
         if not owner._producer_lock.acquire(blocking=False):
-            self.wfile.write(b'{"ok":false,"error":"producer already connected"}\\n')
+            self.wfile.write(b'{"ok":false,"error":"producer already connected"}\n')
             return
         try:
             while True:
@@ -51,7 +51,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 if not raw:
                     return
                 if len(raw) > MAX_MESSAGE_BYTES:
-                    self.wfile.write(b'{"ok":false,"error":"message too large"}\\n')
+                    self.wfile.write(b'{"ok":false,"error":"message too large"}\n')
                     owner.session.stop()
                     return
                 try:
@@ -62,9 +62,9 @@ class _Handler(socketserver.StreamRequestHandler):
                 except Exception as exc:
                     owner.session.stop()
                     response = {"ok": False, "error": str(exc)}
-                    self.wfile.write((json.dumps(response) + "\\n").encode("utf-8"))
+                    self.wfile.write((json.dumps(response) + "\n").encode("utf-8"))
                     return
-                self.wfile.write((json.dumps(response) + "\\n").encode("utf-8"))
+                self.wfile.write((json.dumps(response) + "\n").encode("utf-8"))
         finally:
             owner._producer_lock.release()
 
