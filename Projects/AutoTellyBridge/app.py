@@ -19,6 +19,7 @@ from core.distance import EdgeDistanceCalibrator
 from core.world_state import WorldStateTracker
 from core.targeting import read_targeted_block, TargetPlacementVerifier
 from core.speed_telly import build_plan, SpeedTellyPlacementSequence
+from core.autopilot import ExternalTellyPilot, PilotConfig
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -49,6 +50,7 @@ class App:
         self.world_state_tracker = WorldStateTracker(fall_speed_threshold=3.0, required_samples=2)
         self.placement_verifier = TargetPlacementVerifier(required_samples=2)
         self.speed_sequence = SpeedTellyPlacementSequence(stable_samples=2)
+        self.pilot = None
         self.speed_guided_running = False
         self.speed_guided_busy = False
         self.speed_guided_status = tk.StringVar(value='Guided Speed Telly: stopped')
@@ -152,6 +154,11 @@ class App:
         ttk.Button(actions, text="START (F7)", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
         ttk.Button(actions, text="PAUSE (F8)", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
         ttk.Button(actions, text="STOP (F9)", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        ttk.Button(auto, text="START CALIBRATED AUTOPILOT (EXPERIMENTAL)",
+                   command=self.start_autopilot).pack(fill="x", pady=(8, 3))
+        ttk.Label(auto, text="Runs timed jump / camera turn / placement / return cycles. F3 OCR monitors rapid descent and can attempt one bounded clutch. Keep a solid block selected; this is not guaranteed fall protection.",
+                  style="Sub.TLabel", wraplength=500).pack(anchor="w")
 
         ttk.Label(utility, text="TELLY BRIDGE PLAN", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(utility, text="Bridge length (horizontal blocks)").pack(anchor="w", pady=(10, 0))
@@ -545,6 +552,44 @@ class App:
             return
         self.engine.start(cfg)
 
+
+    def start_autopilot(self):
+        if not self.forward_confirm.get() or not self.safe_world_confirm.get():
+            messagebox.showwarning("Safety confirmation",
+                "Confirm forward direction and a private/offline test world before enabling the autopilot.")
+            return
+        hwnd = self.connected_hwnd
+        if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+            messagebox.showwarning("Minecraft", "Connect to a visible Minecraft window first.")
+            return
+        if not connect_minecraft_window(hwnd):
+            messagebox.showwarning("Minecraft", "Could not focus the connected Minecraft window.")
+            return
+        try:
+            cycles = max(1, min(20, estimate_telly_plan(
+                int(self.bridge_distance.get()), int(self.segment_length.get()),
+                int(self.blocks_per_turn.get()))["cycles"]))
+            cfg = PilotConfig(
+                hwnd=hwnd,
+                cycles=cycles,
+                jump_ms=max(100, min(600, int(self.jump_ms.get()))),
+                turn_180_counts=max(100, min(3000, int(self.turn_pixels.get()))),
+                pitch_down_counts=max(0, min(500, int(self.pitch_pixels.get()))),
+                blocks_per_burst=max(1, min(12, int(self.blocks_per_turn.get()))),
+                place_interval_ms=max(30, min(250, round(1000 / max(1.0, float(self.cps.get()))))),
+                sprint=bool(self.sprint.get()))
+        except (ValueError, tk.TclError, KeyError) as exc:
+            messagebox.showerror("Autopilot settings", str(exc))
+            return
+        if self.pilot and self.pilot.running:
+            messagebox.showinfo("Autopilot", "Autopilot is already running.")
+            return
+        self.pilot = ExternalTellyPilot(cfg, lambda msg: self.root.after(
+            0, lambda text=msg: self.status.set("Status: " + text.upper())))
+        if self.pilot.start():
+            self.status.set("Status: AUTOPILOT STARTING")
+            self.progress.set(f"Timed cycles: {cycles} · not yet verified in-game")
+
     def analyze_view(self):
         self.vision_status.set("Vision: capturing and analyzing screen…")
         def worker():
@@ -742,6 +787,8 @@ class App:
 
     def stop(self):
         self.engine.stop()
+        if self.pilot and self.pilot.running:
+            self.pilot.stop()
         if self.guided_session is not None:
             snapshot = self.guided_session.abort()
             self.guided_status.set(
@@ -773,6 +820,8 @@ class App:
 
     def close(self):
         self.engine.stop()
+        if self.pilot and self.pilot.running:
+            self.pilot.stop()
         self.root.after(150, self.root.destroy)
 
 
