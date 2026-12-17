@@ -12,7 +12,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
-from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info
+from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, user32
 from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
@@ -328,10 +328,19 @@ class App:
         except (ValueError, tk.TclError) as exc:
             messagebox.showerror("Invalid setting", str(exc))
             return
-        if not minecraft_is_foreground() and not (self.connected_hwnd and connect_minecraft_window(self.connected_hwnd)) and not focus_last_minecraft_window():
+        # Never silently switch to a different Minecraft instance: input must
+        # target the exact window the user explicitly connected.
+        if not self.connected_hwnd or not user32.IsWindow(self.connected_hwnd) or not user32.IsWindowVisible(self.connected_hwnd):
+            self.connected_hwnd = None
+            self.connection_status.set("Minecraft: disconnected — reconnect required")
             messagebox.showwarning(
                 "Minecraft not connected",
-                "Press CONNECT TO MINECRAFT and make sure its game window is visible before starting.")
+                "Press CONNECT TO MINECRAFT and select a visible game window before starting.")
+            return
+        if not minecraft_is_foreground() and not connect_minecraft_window(self.connected_hwnd):
+            messagebox.showwarning(
+                "Minecraft focus required",
+                "Windows could not focus the connected Minecraft window. Click that game window and retry.")
             return
         self.engine.start(cfg)
 
