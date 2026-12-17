@@ -54,3 +54,44 @@ def test_landing_guard_does_not_accept_stationary_apex(monkeypatch):
     monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
+
+
+
+def test_emergency_clutch_is_bounded_and_releases_all_inputs(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, clutch_duration_ms=200))
+    monkeypatch.setattr(pilot, "_guard", lambda: True)
+    clicks = []
+    releases = []
+    monkeypatch.setattr(autopilot.inp, "release_all", lambda: releases.append(True))
+    monkeypatch.setattr(autopilot.inp, "mouse_move_relative", lambda *_args: None)
+    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+    clock = [0.0]
+
+    def advance_clock():
+        clock[0] += 0.05
+        return clock[0]
+
+    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    pilot._emergency_clutch()
+
+    assert 1 <= len(clicks) <= 12
+    assert pilot._clutch_used is True
+    assert pilot.stop_event.is_set()
+    assert len(releases) == 2
+
+
+def test_emergency_clutch_cannot_be_repeated(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1))
+    pilot._clutch_used = True
+    clicks = []
+    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
+
+    pilot._emergency_clutch()
+
+    assert clicks == []
+    assert pilot.stop_event.is_set()
