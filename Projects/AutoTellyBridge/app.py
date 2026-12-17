@@ -254,6 +254,10 @@ class App:
 
     def stop(self):
         self.engine.stop()
+        if self.guided_session is not None:
+            snapshot = self.guided_session.abort()
+            self.guided_status.set(
+                f"Guided session: {snapshot.phase.value} · emergency stop recorded")
 
     def on_status(self, message, count, total):
         try:
