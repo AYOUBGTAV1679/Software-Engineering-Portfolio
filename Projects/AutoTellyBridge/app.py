@@ -566,6 +566,16 @@ class App:
             messagebox.showwarning("Minecraft", "Could not focus the connected Minecraft window.")
             return
         try:
+            # Fail closed if F3 coordinates cannot be read; the fall monitor
+            # must be operational before any autonomous movement begins.
+            time.sleep(0.15)
+            f3_frame = capture_game_frame(hwnd)
+            read_f3_coordinates(f3_frame)
+        except Exception as exc:
+            messagebox.showerror("F3 fall monitor unavailable",
+                f"Enable the Minecraft F3 overlay and install/configure Tesseract OCR first. No movement was started.\\n\\n{exc}")
+            return
+        try:
             cycles = max(1, min(20, estimate_telly_plan(
                 int(self.bridge_distance.get()), int(self.segment_length.get()),
                 int(self.blocks_per_turn.get()))["cycles"]))
