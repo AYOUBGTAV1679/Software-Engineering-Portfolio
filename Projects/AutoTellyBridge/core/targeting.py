@@ -86,3 +86,68 @@ def read_targeted_block(frame) -> tuple[dict, str]:
     if target is None:
         raise RuntimeError("F3 player XYZ was read, but targeted block XYZ was not. Check Minecraft version and keep F3 visible.")
     return {"player": player, "target": target, "distance": distance_to_target(player, target)}, text
+
+class TargetPlacementVerifier:
+    """Confirm a placed block via F3's targeted-block raycast after placement.
+
+    The reticle must remain on the newly placed block. This is a best-effort
+    external OCR verifier, not a world-state API; callers should require stable
+    consecutive observations and treat unreadable OCR as unavailable.
+    """
+    _FACE_OFFSETS = {
+        "down": (0, -1, 0), "up": (0, 1, 0),
+        "north": (0, 0, -1), "south": (0, 0, 1),
+        "west": (-1, 0, 0), "east": (1, 0, 0),
+    }
+
+    def __init__(self, required_samples: int = 2):
+        self.required_samples = max(1, int(required_samples))
+        self.expected = None
+        self.expected_block_id = None
+        self._matching_samples = 0
+        self._last_signature = None
+
+    def reset(self):
+        self.expected = None
+        self.expected_block_id = None
+        self._matching_samples = 0
+        self._last_signature = None
+
+    def arm(self, support_block: dict, expected_block_id: str | None = None):
+        face = str(support_block.get("face") or "").lower()
+        if face not in self._FACE_OFFSETS:
+            raise ValueError("F3 target face is required to predict the adjacent placement coordinate")
+        offset = self._FACE_OFFSETS[face]
+        self.expected = tuple(int(support_block[k]) + offset[i] for i, k in enumerate(("x", "y", "z")))
+        self.expected_block_id = expected_block_id.lower() if expected_block_id else None
+        self._matching_samples = 0
+        self._last_signature = None
+        return {"expected_xyz": self.expected, "expected_block_id": self.expected_block_id}
+
+    def observe(self, targeted_block: dict) -> dict:
+        if self.expected is None:
+            raise RuntimeError("Arm target placement verification before observing")
+        try:
+            xyz = tuple(int(targeted_block[k]) for k in ("x", "y", "z"))
+        except (KeyError, TypeError, ValueError):
+            self._matching_samples = 0
+            return {"verified": False, "status": "target_unreadable", "expected_xyz": self.expected}
+        block_id = str(targeted_block.get("block_id") or "").lower()
+        is_solid_target = bool(block_id and block_id not in ("minecraft:air", "minecraft:cave_air", "minecraft:void_air"))
+        id_matches = self.expected_block_id is None or block_id == self.expected_block_id
+        matches = xyz == self.expected and is_solid_target and id_matches
+        signature = (xyz, block_id)
+        if matches and signature == self._last_signature:
+            self._matching_samples += 1
+        elif matches:
+            self._matching_samples = 1
+        else:
+            self._matching_samples = 0
+        self._last_signature = signature if matches else None
+        verified = self._matching_samples >= self.required_samples
+        return {"verified": verified,
+                "status": "target_block_confirmed" if verified else ("candidate_not_stable" if matches else "target_mismatch"),
+                "expected_xyz": self.expected, "observed_xyz": xyz,
+                "observed_block_id": block_id or None,
+                "matching_samples": self._matching_samples,
+                "required_samples": self.required_samples}
