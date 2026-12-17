@@ -20,7 +20,7 @@ class BridgeEngine:
     def _wait(self,ms):
         end=time.perf_counter()+max(0,ms)/1000
         while time.perf_counter()<end:
-            if self._stop.is_set() or self._pause.is_set(): return False
+            if self._stop.is_set(): return False
             time.sleep(min(.005,max(0,end-time.perf_counter())))
         return not self._stop.is_set() and not self._pause.is_set()
     def _forward(self,cfg):
@@ -38,7 +38,7 @@ class BridgeEngine:
             self._thread.start()
     def pause(self):
         if self.running and not self._pause.is_set():
-            self._pause.set(); inp.release_all(); self._status("paused")
+            self._pause.set(); self._status("pause requested — finishing current cycle safely")
     def stop(self):
         self._stop.set(); self._pause.clear(); inp.release_all()
         if self.running: self._status("stopping")
@@ -59,7 +59,7 @@ class BridgeEngine:
         inp.key_down(inp.VK_S)
         if cfg.pitch_pixels: inp.mouse_move_relative(0,cfg.pitch_pixels)
         for _ in range(cfg.blocks_per_cycle):
-            if self._stop.is_set() or self._pause.is_set(): inp.release_all(); return False
+            if self._stop.is_set(): inp.release_all(); return False
             inp.right_click(); self.placements+=1; self._status(f"placing {self.placements}/{self.total}")
             if not self._wait(cfg.place_interval_ms): inp.release_all(); return False
         inp.key_up(inp.VK_S)
