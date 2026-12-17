@@ -87,7 +87,9 @@ class App:
 
         mode_box = ttk.LabelFrame(box, text="BRIDGE MODE", padding=8)
         mode_box.pack(fill="x", pady=(0, 8))
-        ttk.Combobox(mode_box, textvariable=self.mode, state="readonly", values=("normal", "speed")).pack(fill="x")
+         self.mode_combo = ttk.Combobox(mode_box, textvariable=self.mode, state="readonly", values=("Telly Bridge", "Speed Telly"))
+        self.mode_combo.pack(fill="x")
+        self.mode_combo.bind("<<ComboboxSelected>>", self.on_mode_changed)
         ttk.Label(mode_box, text="normal = built-in Telly Bridge · speed = original Speed Telly mod controls (B / N / V).", style="Sub.TLabel", wraplength=510).pack(anchor="w", pady=(4, 0))
         ttk.Label(mode_box, textvariable=self.speed_mod_status, style="Sub.TLabel", wraplength=510).pack(anchor="w", pady=(3, 0))
         speed_actions = ttk.Frame(mode_box); speed_actions.pack(fill="x", pady=(5, 0))
@@ -130,7 +132,7 @@ class App:
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
         self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
         self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
-        self.mode = tk.StringVar(value="normal")
+        self.mode = tk.StringVar(value="Telly Bridge")
         self.speed_mod_status = tk.StringVar(value="Speed Telly Mod: stopped · requires compatible upstream mod.")
 
         ttk.Label(auto, text="Auto clicker [bind: none]").pack(anchor="w", pady=(2, 5))
@@ -303,7 +305,7 @@ class App:
         if not minecraft_is_foreground() and not connect_minecraft_window(self.connected_hwnd):
             messagebox.showwarning("Minecraft focus required", "Focus the connected Minecraft window and retry.")
             return
-        if self.mode.get() == "speed":
+        if self.mode.get() == "Speed Telly":
             if not self.speed_mod.start_main():
                 messagebox.showwarning("Speed Telly", "Could not send the B key. Check Minecraft focus and key bindings.")
                 return
@@ -318,12 +320,22 @@ class App:
             return
         self.engine.start(cfg)
 
+    def on_mode_changed(self, _event=None):
+        self.engine.stop()
+        self.speed_mod.stop()
+        self.speed_mod_status.set("Mode changed; previous controller stopped and held keys released.")
+        self.status.set("Status: STOPPED")
+        self.progress.set("Choose a mode and press START.")
+
     def toggle_speed_flats(self):
-        if self.mode.get() != "speed":
+        if self.mode.get() != "Speed Telly":
             messagebox.showinfo("Speed Telly", "Select Speed Telly mode first.")
             return
         if not self.connected_hwnd or not connect_minecraft_window(self.connected_hwnd):
             messagebox.showwarning("Minecraft", "Connect to and focus Minecraft first.")
+            return
+        if not self.speed_mod.main_held:
+            messagebox.showinfo("Speed Telly", "Start Speed Telly first; N is held during an active bridge.")
             return
         active = self.speed_mod.toggle_flats()
         self.speed_mod_status.set("Chained flats N held." if active else "Chained flats N released.")
@@ -339,7 +351,7 @@ class App:
         self.speed_mod_status.set("V sent once; use after a qualifying landing.")
 
     def pause(self):
-        if self.mode.get() == "speed":
+        if self.mode.get() == "Speed Telly":
             self.speed_mod.pause()
             self.speed_mod_status.set("Speed Telly Mod paused; B and N released.")
         else:
