@@ -22,7 +22,7 @@ class SpeedTellyRuntime:
         self.game_version = game_version
         self.on_frame = on_frame or (lambda frame: None)
         self.engine = SpeedTellyComponent(placement_contacts_per_tick)
-        self.transport = AdapterTransport(game_version, self._on_snapshot)
+        self.transport = AdapterTransport(game_version, self._on_snapshot, self._on_transport_stopped)
         self._started = False
         self.last_frame: Optional[EngineFrame] = None
 
@@ -58,6 +58,14 @@ class SpeedTellyRuntime:
         except Exception:
             self.engine.stop()
             raise
+
+    def _on_transport_stopped(self):
+        # A producer disconnect or protocol failure invalidates the live state.
+        # Stop the engine immediately instead of leaving stale movement frames active.
+        if self._started:
+            self._started = False
+            self.engine.stop()
+            self.last_frame = None
 
     def stop(self):
         self._started = False
