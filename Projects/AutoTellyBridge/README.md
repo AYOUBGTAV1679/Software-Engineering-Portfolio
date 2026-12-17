@@ -58,7 +58,7 @@ contact rate remain configurable separately rather than replacing Normal
 Telly's controller.
 
 This is a source-level integration step, not yet a live gameplay integration.
-The component requires consecutive authoritative game-tick observations.
+The component validates observation types/finite numeric values and independently enforces consecutive ticks plus the exact 400-sample cadence; cadence drift or a tick gap stops it fail-closed. It requires authoritative game-tick observations.
 No adapter currently supplies those observations from Lunar Client, and the
 component is not wired to the GUI or Windows input dispatcher. It must not be
 described as fully functional in-game or as placing blocks reliably until a
