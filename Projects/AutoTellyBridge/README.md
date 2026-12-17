@@ -38,9 +38,12 @@ currently feeds these snapshots to the controller.
 `core/adapter_transport.py` adds a bounded JSON-lines TCP transport bound
 exclusively to `127.0.0.1`. It validates every incoming snapshot through
 `AdapterSession`, rejects malformed/stale data, and stops on protocol errors.
-It is a transport for a future trusted, version-specific Minecraft adapter;
-it does not itself connect to Minecraft, produce snapshots, or issue game
-inputs. It is not exposed as a ready-to-use gameplay feature in the GUI.
+The new `core/speed_telly_runtime.py` connects validated snapshots to the
+upstream-derived Speed Telly component and emits engine frames through a
+callback. This is the first source-level runtime path through the imported
+engine. It still does not connect to Minecraft, produce snapshots, or dispatch
+game inputs; the callback runs on the transport worker thread. It is not
+exposed as a ready-to-use gameplay feature in the GUI.
 
 ## Added upstream Speed Telly component
 
