@@ -307,8 +307,8 @@ class App:
         def worker():
             try:
                 if self.speed_sequence.state == "awaiting_placement_confirmation":
-                    msg = ("Placement step authorized. Place ONE block manually, aim at that "
-                           "new block, then press AUTHORIZE / VERIFY STEP.")
+                    msg = ("One placement click was sent. Aim directly at the newly placed block, "
+                           "then press PLACE ONE BLOCK / VERIFY to check its coordinate.")
                     self.root.after(0, lambda: self._guided_speed_telly_tick_result(msg))
                     return
                 frame = capture_game_frame(self.connected_hwnd)
