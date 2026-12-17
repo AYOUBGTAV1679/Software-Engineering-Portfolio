@@ -78,7 +78,7 @@ Its gameplay controls include B for the main speed-telly sequence, N for chained
 ### Ported into this Windows project
 
 `core/speed_telly.py` ports the upstream attachment-face geometry for `flat4`, `speed5`, `flat_speed5`, and `recovery4`. It also adds a fail-closed placement state machine:
-1. Two consecutive F3 observations must match the next planned support block coordinate. If the F3 layout exposes the hit face, it must match the planned face. If it does not expose hit-face data, the user must explicitly enable the manual face-confirmation checkbox and visually verify the face; the app does not infer it.
+1. Two consecutive F3 observations must match the next planned support block coordinate and identify a non-air support block. If the F3 layout exposes the hit face, it must match the planned face. If it does not expose hit-face data, the user must explicitly enable the manual face-confirmation checkbox and visually verify the face; the app does not infer it.
 2. The app re-reads the support target immediately before sending one right-click and refuses the click if the coordinate/available face no longer matches.
 3. The next block is not unlocked until two observations match the predicted destination coordinate and a non-air block ID.
 
