@@ -33,6 +33,15 @@ snapshots fail closed. This defines the integration boundary; it is **not**
 a live Minecraft adapter, transport, or gameplay implementation. No adapter
 currently feeds these snapshots to the controller.
 
+## Local adapter transport
+
+`core/adapter_transport.py` adds a bounded JSON-lines TCP transport bound
+exclusively to `127.0.0.1`. It validates every incoming snapshot through
+`AdapterSession`, rejects malformed/stale data, and stops on protocol errors.
+It is a transport for a future trusted, version-specific Minecraft adapter;
+it does not itself connect to Minecraft, produce snapshots, or issue game
+inputs. It is not exposed as a ready-to-use gameplay feature in the GUI.
+
 ## Added upstream Speed Telly component
 
 The project now contains an additive integration component at
