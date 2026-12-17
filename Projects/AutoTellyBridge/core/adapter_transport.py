@@ -86,11 +86,14 @@ class _LoopbackServer(socketserver.ThreadingTCPServer):
 class AdapterTransport:
     """Owns a loopback server, one-time session token, and ordered snapshot session."""
 
-    def __init__(self, game_version: str, on_snapshot: Callable[[MinecraftSnapshot], None]):
+    def __init__(self, game_version: str, on_snapshot: Callable[[MinecraftSnapshot], None], on_stopped: Optional[Callable[[], None]] = None):
         if not callable(on_snapshot):
             raise TypeError("on_snapshot must be callable")
+        if on_stopped is not None and not callable(on_stopped):
+            raise TypeError("on_stopped must be callable")
         self.session = AdapterSession(game_version)
         self.on_snapshot = on_snapshot
+        self.on_stopped = on_stopped or (lambda: None)
         self.auth_token: Optional[str] = None
         self._server: Optional[_LoopbackServer] = None
         self._thread: Optional[threading.Thread] = None
