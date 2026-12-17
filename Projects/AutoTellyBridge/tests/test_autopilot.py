@@ -26,10 +26,13 @@ def test_f3_monitor_loss_stops_instead_of_continuing(monkeypatch):
 
 def test_landing_guard_requires_descent_then_stable_samples(monkeypatch):
     pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_stable_samples=4))
-    velocities = iter([-2.0, -1.4, -0.2, 0.1, -0.1, 0.0])
+    samples = iter([
+        (-2.0, 70.0), (-1.4, 69.7), (-0.2, 69.5),
+        (0.1, 69.5), (-0.1, 69.5), (0.0, 69.5),
+    ])
     monkeypatch.setattr(pilot, "_guard", lambda: True)
     def sample():
-        pilot._last_velocity = next(velocities)
+        pilot._last_velocity, pilot._previous_y = next(samples)
         return False
     monkeypatch.setattr(pilot, "_sample_fall", sample)
     monkeypatch.setattr("core.autopilot.time.sleep", lambda _seconds: None)
@@ -94,4 +97,29 @@ def test_emergency_clutch_cannot_be_repeated(monkeypatch):
     pilot._emergency_clutch()
 
     assert clicks == []
+    assert pilot.stop_event.is_set()
+
+
+
+def test_landing_guard_rejects_slow_vertical_drift(monkeypatch):
+    pilot = ExternalTellyPilot(PilotConfig(
+        hwnd=1, landing_stable_samples=4, landing_timeout_ms=800,
+        landing_position_tolerance=0.08))
+    samples = iter([
+        (-2.0, 70.0), (-1.4, 69.7), (-0.4, 69.5),
+        (-0.3, 69.46), (-0.3, 69.42), (-0.3, 69.38),
+        (-0.3, 69.34), (-0.3, 69.30), (-0.3, 69.26),
+    ])
+    monkeypatch.setattr(pilot, "_guard", lambda: True)
+    def sample():
+        pilot._last_velocity, pilot._previous_y = next(samples)
+        return False
+    monkeypatch.setattr(pilot, "_sample_fall", sample)
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+    clock = [0.0]
+    def advance_clock():
+        clock[0] += 0.14
+        return clock[0]
+    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
