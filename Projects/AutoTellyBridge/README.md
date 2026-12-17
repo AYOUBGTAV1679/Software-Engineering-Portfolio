@@ -76,7 +76,7 @@ The target design remains one shared upstream-derived movement/jump/camera/recov
 
 Use **CONNECT TO MINECRAFT** to select the game window. Inputs are sent only while Minecraft is foreground. The app requires the safety confirmations before starting. Use only in a private/offline world or another environment where automation is explicitly permitted. Keep Stop available.
 
-The external application cannot authoritatively read Minecraft's world state. F3 OCR and screen analysis are approximate observations, not proof of successful placement, exact edge geometry, or safe landing.
+The external application cannot authoritatively read Minecraft's world state. F3 OCR and screen analysis are approximate observations, not proof of successful placement, exact edge geometry, or safe landing. The temporal edge tracker now marks large discontinuity reacquisitions as untrusted and withholds its edge-action-safe/near-edge signal until a stable multi-frame track is re-established.
 
 ## Build and tests
 
