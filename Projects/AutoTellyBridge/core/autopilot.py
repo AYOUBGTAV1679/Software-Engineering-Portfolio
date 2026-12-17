@@ -31,6 +31,8 @@ class PilotConfig:
     landing_stable_samples: int = 5
     landing_velocity_limit: float = 0.65
     landing_position_tolerance: float = 0.08
+    camera_smooth_steps: int = 16
+    camera_move_duration_ms: int = 240
 
     def __post_init__(self):
         """Reject unsafe or nonsensical timing/input values before any key is sent."""
@@ -46,6 +48,8 @@ class PilotConfig:
             "clutch_duration_ms": (150, 5000),
             "landing_timeout_ms": (800, 10000),
             "landing_stable_samples": (3, 12),
+            "camera_smooth_steps": (4, 40),
+            "camera_move_duration_ms": (80, 1200),
         }
         for name, (minimum, maximum) in integer_ranges.items():
             value = getattr(self, name)
@@ -108,6 +112,33 @@ class ExternalTellyPilot:
             self._status("EMERGENCY STOP: Minecraft lost focus; held inputs released.")
             return False
         return True
+
+    def _move_camera_smooth(self, dx, dy=0):
+        """Move the camera along a deterministic eased path for smoother control.
+
+        This is a comfort/precision profile, not anti-cheat concealment. It uses
+        fixed timing and fixed interpolation; it does not add random humanization.
+        """
+        steps = self.cfg.camera_smooth_steps
+        duration = self.cfg.camera_move_duration_ms / 1000.0
+        sent_x = sent_y = 0
+        started = time.perf_counter()
+        for index in range(1, steps + 1):
+            if not self._guard():
+                return False
+            t = index / steps
+            eased = t * t * (3.0 - 2.0 * t)
+            target_x = round(dx * eased)
+            target_y = round(dy * eased)
+            step_x, step_y = target_x - sent_x, target_y - sent_y
+            if step_x or step_y:
+                inp.mouse_move_relative(step_x, step_y)
+                sent_x, sent_y = target_x, target_y
+            remaining = started + duration * t - time.perf_counter()
+            if remaining > 0 and self.stop_event.wait(remaining):
+                inp.release_all()
+                return False
+        return self._guard()
 
     def _sample_fall(self):
         """Return True only after repeated fast downward F3-coordinate samples."""
@@ -269,14 +300,16 @@ class ExternalTellyPilot:
                     inp.key_up(inp.VK_CTRL)
 
                 self._set_phase("camera_turn", "Camera: calibrated 180-degree turn.")
-                inp.mouse_move_relative(cfg.turn_180_counts, 0)
+                if not self._move_camera_smooth(cfg.turn_180_counts, 0):
+                    break
                 if not self._wait(100):
                     break
 
                 self._set_phase("aim_and_place", "Camera: calibrated downward aim; placing bounded block burst.")
                 inp.key_down(inp.VK_S)
                 if cfg.pitch_down_counts:
-                    inp.mouse_move_relative(0, cfg.pitch_down_counts)
+                    if not self._move_camera_smooth(0, cfg.pitch_down_counts):
+                        break
                 for _ in range(max(1, min(12, cfg.blocks_per_burst))):
                     if not self._guard():
                         break
@@ -289,8 +322,10 @@ class ExternalTellyPilot:
 
                 self._set_phase("camera_restore", "Restoring camera pitch and forward yaw.")
                 if cfg.pitch_down_counts:
-                    inp.mouse_move_relative(0, -cfg.pitch_down_counts)
-                inp.mouse_move_relative(-cfg.turn_180_counts, 0)
+                    if not self._move_camera_smooth(0, -cfg.pitch_down_counts):
+                        break
+                if not self._move_camera_smooth(-cfg.turn_180_counts, 0):
+                    break
                 if not self._wait(160):
                     break
 
