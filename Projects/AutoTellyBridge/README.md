@@ -87,3 +87,13 @@ The external application cannot authoritatively read Minecraft's world state. F3
 ## Upstream source and license
 
 See `THIRD_PARTY_NOTICES.md`. The upstream Speed Telly source is GPL-3.0-only and its original author notices must be preserved for redistributed derivatives.
+
+
+## External-controller and anti-cheat boundaries
+
+Being outside the Minecraft process does not guarantee invisibility or
+anti-cheat safety. Some systems can inspect client processes, while servers
+can independently analyze movement, camera rotation, jump timing, and block
+placement patterns. The project does not hide itself or bypass anti-cheat.
+Use automation only where the server rules explicitly permit it. See
+[docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md](docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md).
