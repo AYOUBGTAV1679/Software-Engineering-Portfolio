@@ -7,7 +7,7 @@ def payload(tick=1, sample=400):
         "player": {"position": [0.5,64,0.5], "velocity": [0.1,0,0], "grounded": True,
                    "sprinting": True, "bounding_box": [0.2,64,0.2,0.8,65.8,0.8],
                    "camera_yaw": 90, "camera_pitch": 20},
-        "world": {"support_block": [0,63,0], "below_bridge": False},
+        "world": {"support_block": [0,63,0], "below_bridge": False,\n                  "collision_shapes": [{"block": [0,63,0], "bounds": [0,63,0,1,64,1]}]},
         "target": {"block": [1,63,0], "face": "UP", "hit": [1.5,64,0.5]},
         "placement": {"attempted": False, "accepted": False, "support_below": False},
     }
@@ -23,7 +23,7 @@ class AdapterContractTests(unittest.TestCase):
     def test_requires_bounding_box(self):
         p=payload(); del p["player"]["bounding_box"]
         with self.assertRaises(AdapterProtocolError): MinecraftSnapshot.from_payload(p)
-    def test_rejects_unconfirmed_placement_claim(self):
+    def test_requires_world_collision_shapes(self):\n        p=payload(); del p["world"]["collision_shapes"]\n        with self.assertRaises(AdapterProtocolError): MinecraftSnapshot.from_payload(p)\n    def test_rejects_unconfirmed_placement_claim(self):
         p=payload(); p["placement"]["accepted"]=True
         with self.assertRaises(AdapterProtocolError): MinecraftSnapshot.from_payload(p)
     def test_tick_gap_stops_session(self):
