@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from core.vision import analyze_frame, EdgeMotionTracker, parse_f3_coordinates
+from core.vision import analyze_frame, EdgeMotionTracker, parse_f3_coordinates, select_temporal_candidate
 
 class VisionFrameTests(unittest.TestCase):
     def test_blank_frame_has_no_candidate(self):
@@ -24,6 +24,29 @@ class VisionFrameTests(unittest.TestCase):
         self.assertIn("edge_offset_from_screen_center",result)
         self.assertIn("possible_fall_or_camera_motion",result)
         self.assertIn("warning",result)
+    def test_temporal_association_prefers_nearby_edge_over_stronger_distant_edge(self):
+        nearby = {"center": (310, 500), "score": .55}
+        distant = {"center": (900, 500), "score": .99}
+        chosen, distance, selection = select_temporal_candidate(
+            [distant, nearby], (300, 505), max_jump_pixels=180)
+        self.assertIs(chosen, nearby)
+        self.assertEqual(distance, 11.2)
+        self.assertEqual(selection, "nearest_previous_candidate")
+
+    def test_temporal_association_marks_reacquisition_after_large_jump(self):
+        candidate = {"center": (900, 500), "score": .8}
+        chosen, distance, selection = select_temporal_candidate(
+            [candidate], (100, 100), max_jump_pixels=180)
+        self.assertIs(chosen, candidate)
+        self.assertIsNone(distance)
+        self.assertEqual(selection, "reacquired_best_candidate")
+
+    def test_temporal_association_handles_empty_candidates(self):
+        chosen, distance, selection = select_temporal_candidate([], None)
+        self.assertIsNone(chosen)
+        self.assertIsNone(distance)
+        self.assertEqual(selection, "no_candidate")
+
     def test_f3_xyz_parser_reads_negative_and_decimal_coordinates(self):
         coords=parse_f3_coordinates("XYZ: -12.375 / 64.000 / 105.5")
         self.assertEqual(coords,{"x":-12.375,"y":64.0,"z":105.5})
