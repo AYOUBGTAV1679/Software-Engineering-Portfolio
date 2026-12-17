@@ -306,6 +306,8 @@ class App:
         if not self.speed_guided_running or self.speed_guided_busy:
             return
         self.speed_guided_busy = True
+        manual_face_confirmed = bool(self.manual_face_confirm.get())
+        hwnd = self.connected_hwnd
         def worker():
             try:
                 if self.speed_sequence.state == "awaiting_placement_confirmation":
@@ -316,7 +318,7 @@ class App:
                 frame = capture_game_frame(self.connected_hwnd)
                 world, _ = read_targeted_block(frame)
                 state = self.speed_sequence.observe_support(
-                    world["target"], manual_face_confirmed=self.manual_face_confirm.get())
+                    world["target"], manual_face_confirmed=manual_face_confirmed)
                 if state.get("ready_to_place"):
                     msg = (f"READY: support face confirmed at {state['expected_anchor']} "
                            f"({state['expected_face']}). Press PLACE ONE BLOCK / VERIFY "
@@ -348,6 +350,7 @@ class App:
             self.speed_guided_busy = True
             self.speed_guided_status.set("Rechecking support face before one placement click…")
             hwnd = self.connected_hwnd
+            manual_face_confirmed = bool(self.manual_face_confirm.get())
             def place_worker():
                 try:
                     import time
@@ -361,7 +364,7 @@ class App:
                     frame = capture_game_frame(hwnd)
                     world, _ = read_targeted_block(frame)
                     check = self.speed_sequence.observe_support(
-                        world["target"], manual_face_confirmed=self.manual_face_confirm.get())
+                        world["target"], manual_face_confirmed=manual_face_confirmed)
                     if not check.get("ready_to_place"):
                         raise RuntimeError("Support face no longer matches. Re-aim and wait for stable confirmation; no click sent.")
                     right_click()
