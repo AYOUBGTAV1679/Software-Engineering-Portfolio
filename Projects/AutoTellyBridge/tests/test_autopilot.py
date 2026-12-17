@@ -180,3 +180,30 @@ def test_pilot_config_rejects_boolean_integer_values():
 
     with pytest.raises(ValueError, match="cycles"):
         PilotConfig(hwnd=1, cycles=True)
+
+def test_guard_releases_held_inputs_immediately_when_focus_is_lost(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=123))
+    released = []
+    monkeypatch.setattr(autopilot.inp.user32, "IsWindow", lambda _hwnd: True)
+    monkeypatch.setattr(autopilot.inp.user32, "IsWindowVisible", lambda _hwnd: True)
+    monkeypatch.setattr(autopilot.inp.user32, "GetForegroundWindow", lambda: 456)
+    monkeypatch.setattr(autopilot.inp, "release_all", lambda: released.append(True))
+
+    assert pilot._guard() is False
+    assert pilot.stop_event.is_set()
+    assert released == [True]
+
+
+def test_guard_releases_held_inputs_when_game_window_disappears(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=123))
+    released = []
+    monkeypatch.setattr(autopilot.inp.user32, "IsWindow", lambda _hwnd: False)
+    monkeypatch.setattr(autopilot.inp, "release_all", lambda: released.append(True))
+
+    assert pilot._guard() is False
+    assert pilot.stop_event.is_set()
+    assert released == [True]
