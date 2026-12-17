@@ -35,7 +35,7 @@ class EngineFrame:
     forward: bool
     back: bool
     right: bool
-    left: bool
+    turn_sector: int
     placement_contacts_due: int
 
 
@@ -104,7 +104,7 @@ class SpeedTellyComponent:
             forward=self.turn.forward,
             back=self.turn.back,
             right=self.turn.right,
-            left=not self.turn.right,
+            turn_sector=self.turn.sector,
             placement_contacts_due=due,
         )
         self._last_tick = observation.tick
