@@ -130,6 +130,13 @@ class AdapterContractTests(unittest.TestCase):
             session.accept(data)
         self.assertFalse(session.active)
 
+
+    def test_rejects_numeric_overflow_as_protocol_error(self):
+        data = payload()
+        data["player"]["velocity"][0] = 10 ** 1000
+        with self.assertRaises(AdapterProtocolError):
+            MinecraftSnapshot.from_payload(data)
+
     def test_version_change_stops_session(self):
         session = AdapterSession("1.8.9")
         data = payload()
