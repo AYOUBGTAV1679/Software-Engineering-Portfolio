@@ -47,6 +47,23 @@ class GuidedBridgeSessionTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 GuidedBridgeSession(value)
 
+    def test_estimate_telly_plan_uses_user_configurable_segment_and_blocks(self):
+        from core.planner import estimate_telly_plan
+        result = estimate_telly_plan(12, segment_length=6, blocks_per_turn=3)
+        self.assertEqual(result["cycles"], 2)
+        self.assertEqual(result["blocks"], 6)
+
+    def test_estimate_rounds_up_partial_final_segment(self):
+        from core.planner import estimate_telly_plan
+        result = estimate_telly_plan(13, segment_length=6, blocks_per_turn=2)
+        self.assertEqual(result["cycles"], 3)
+        self.assertEqual(result["blocks"], 6)
+
+    def test_estimate_rejects_invalid_inputs(self):
+        from core.planner import estimate_telly_plan
+        with self.assertRaises(ValueError):
+            estimate_telly_plan(0)
+
 
 if __name__ == "__main__":
     unittest.main()
