@@ -87,7 +87,7 @@ class App:
 
         mode_box = ttk.LabelFrame(box, text="BRIDGE MODE", padding=8)
         mode_box.pack(fill="x", pady=(0, 8))
-         self.mode_combo = ttk.Combobox(mode_box, textvariable=self.mode, state="readonly", values=("Telly Bridge", "Speed Telly"))
+        self.mode_combo = ttk.Combobox(mode_box, textvariable=self.mode, state="readonly", values=("Telly Bridge", "Speed Telly"))
         self.mode_combo.pack(fill="x")
         self.mode_combo.bind("<<ComboboxSelected>>", self.on_mode_changed)
         ttk.Label(mode_box, text="normal = built-in Telly Bridge · speed = original Speed Telly mod controls (B / N / V).", style="Sub.TLabel", wraplength=510).pack(anchor="w", pady=(4, 0))
