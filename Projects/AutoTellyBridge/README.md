@@ -35,3 +35,13 @@ Use a private creative/offline world where automation is explicitly permitted. S
 - Tests: `python -m pip install -r requirements.txt pytest` then `python -m pytest -q`
 - Optional F3 OCR also requires the Tesseract executable installed on Windows and available on PATH.
 - GitHub Actions runs tests, compile-checks Python, and builds a Windows x64 EXE.
+
+## World-coordinate distance and fall-state foundation
+
+The `core/world_state.py` module parses Minecraft Java F3 XYZ/Facing text and calculates Euclidean or horizontal distance in actual world blocks between two coordinates. It also estimates sustained downward velocity from consecutive F3 samples; this is substantially more meaningful than screen optical flow, but it is still an OCR-derived estimate rather than a direct game-physics event. Keep F3 visible and use a stable sampling interval. Jumping, stairs, knockback, OCR mistakes, and lag can affect the result.
+
+To measure distance to a specific destination/edge in true block coordinates, its world XYZ must also be known. The player XYZ alone cannot reveal the world coordinates of an arbitrary screen edge. The current desktop-only build does not yet read a block's world coordinate from a raycast.
+
+## Automatic placement verification status
+
+Automatic placement is **not implemented yet**. A right-click counter is not proof that a block was placed. A reliable cross-version verifier needs a trustworthy game-state signal (for example, selected-stack count change in Survival plus a stable target-block change check). Screen pixels alone can be ambiguous, and Creative mode does not decrement the stack. Do not treat click counts as placed blocks.
