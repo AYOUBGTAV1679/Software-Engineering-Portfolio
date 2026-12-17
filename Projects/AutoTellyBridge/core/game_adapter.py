@@ -15,7 +15,10 @@ class AdapterProtocolError(ValueError):
 def _number(value: Any, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise AdapterProtocolError(f"{name} must be numeric")
-    value = float(value)
+    try:
+        value = float(value)
+    except (OverflowError, ValueError):
+        raise AdapterProtocolError(f"{name} must be a finite number") from None
     if not math.isfinite(value):
         raise AdapterProtocolError(f"{name} must be finite")
     return value
