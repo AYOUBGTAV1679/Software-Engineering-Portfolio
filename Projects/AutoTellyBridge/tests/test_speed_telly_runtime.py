@@ -50,6 +50,7 @@ class SpeedTellyRuntimeTests(unittest.TestCase):
             stream.flush()
             self.assertTrue(json.loads(stream.readline())["authenticated"])
             stream.close()
+            sock.shutdown(socket.SHUT_RDWR)
         # The authenticated producer closing its socket invalidates the live
         # game state; the runtime must not keep stale movement frames alive.
         import time
