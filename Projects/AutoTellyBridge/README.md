@@ -25,9 +25,9 @@ The Speed Telly mode will not make the mod work on arbitrary Minecraft versions.
 
 ## Upstream engine audit
 
-The original Speed Telly 1.7.13 source has been inspected. Its movement and placement behavior depends on live Minecraft player velocity, grounded state, collision shapes, world raycasts, block state, and tick/render timing. The reusable Java core is only part of the implementation; the Minecraft-side adapter supplies those authoritative observations.
+The original Speed Telly 1.7.13 source has been inspected. Its movement and placement behavior depends on live Minecraft player velocity, grounded state, collision shapes, world raycasts, block state, and tick/render timing. A first port of selected platform-neutral primitives (BridgeCycle, ClickCadence, SpeedPitch, and TurnKeys) now exists in `core/upstream_speed_telly.py`, with unit tests. It is explicitly a partial core port: TurnPath/FlatLine, Minecraft-side observations, collision/raycast data, and tick/render input dispatch are not ported or connected.
 
-The Windows-only controller does not currently reproduce that engine. Its timed Normal Telly sequence is not a substitute and must not be presented as equivalent. The source audit and exact integration requirements are documented in [docs/SPEED_TELLY_ENGINE_AUDIT.md](docs/SPEED_TELLY_ENGINE_AUDIT.md).
+The Windows-only controller does not currently reproduce that engine. The new Python classes are source-derived primitives only; they are not yet called by the controller and cannot operate without a game-state adapter. The timed Normal Telly sequence is not a substitute and must not be presented as equivalent. The source audit and exact integration requirements are documented in [docs/SPEED_TELLY_ENGINE_AUDIT.md](docs/SPEED_TELLY_ENGINE_AUDIT.md).
 
 The target design remains one shared upstream-derived movement/jump/camera/recovery core with separate Normal Telly and Speed Telly placement policies. No third movement system is intended. A faithful implementation still needs a reliable way to obtain live game state and apply tick-accurate actions; screenshot/OCR estimates alone do not establish parity.
 
