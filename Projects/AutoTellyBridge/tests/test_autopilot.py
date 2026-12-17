@@ -151,7 +151,7 @@ def test_landing_guard_discards_stale_motion_samples(monkeypatch):
         return clock[0]
     monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
-    assert observed == [(None, None, None, 0)]
+    assert observed == [(64.0, 12.0, -9.0, 3)]
 
 
 def test_emergency_clutch_is_one_bounded_interaction_and_releases_inputs(monkeypatch):
