@@ -11,7 +11,7 @@ import threading
 import time
 
 from . import win_input as inp
-from .vision import capture_game_frame, read_f3_coordinates
+from .vision import capture_game_frame, read_f3_coordinates, estimate_vertical_velocity
 
 
 @dataclass
@@ -152,15 +152,22 @@ class ExternalTellyPilot:
             return False
         now = time.perf_counter()
         if self._previous_y is not None and self._previous_t is not None:
-            dt = max(0.01, now - self._previous_t)
-            self._last_velocity = (y - self._previous_y) / dt
-            if self._last_velocity <= -abs(self.cfg.fall_velocity_threshold):
-                self._fall_samples += 1
-                self._saw_descent = True
-            else:
+            dt = now - self._previous_t
+            velocity = estimate_vertical_velocity(self._previous_y, y, dt)
+            if velocity is None:
+                # OCR may skip frames or misread a digit. Never interpret an
+                # invalid jump as a fall or landing; require a fresh baseline.
                 self._fall_samples = 0
-                if self._last_velocity < -1.0:
+                self._last_velocity = None
+            else:
+                self._last_velocity = velocity
+                if velocity <= -abs(self.cfg.fall_velocity_threshold):
+                    self._fall_samples += 1
                     self._saw_descent = True
+                else:
+                    self._fall_samples = 0
+                    if velocity < -1.0:
+                        self._saw_descent = True
         self._previous_y, self._previous_t = y, now
         return self._fall_samples >= max(2, self.cfg.fall_samples)
 
