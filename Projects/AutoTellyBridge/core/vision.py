@@ -2,6 +2,7 @@
 from __future__ import annotations
 import math
 import time
+import ctypes.wintypes
 from collections import deque
 
 class VisionUnavailable(RuntimeError):
@@ -133,9 +134,25 @@ def capture_game_frame():
         import mss,numpy as np
     except ImportError as exc:
         raise VisionUnavailable("Install the vision dependencies from requirements.txt.") from exc
-    from .win_input import minecraft_is_foreground
-    if not minecraft_is_foreground(): raise VisionUnavailable("Minecraft must be the active foreground window.")
-    with mss.mss() as cap: return np.asarray(cap.grab(cap.monitors[1]))[:,:,:3].copy()
+    from .win_input import minecraft_window_info, minecraft_is_foreground
+    if not minecraft_is_foreground(): raise VisionUnavailable("Connect Minecraft and keep its game window in the foreground.")
+    info = minecraft_window_info()
+    if not info: raise VisionUnavailable("No active Minecraft window was detected.")
+    hwnd = info["hwnd"]
+    import ctypes
+    user32 = ctypes.windll.user32
+    rect = ctypes.wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        raise VisionUnavailable("Could not read the Minecraft client window bounds.")
+    origin = ctypes.wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise VisionUnavailable("Could not locate the Minecraft client area on screen.")
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width < 100 or height < 100:
+        raise VisionUnavailable("Minecraft window is minimized or too small.")
+    with mss.mss() as cap:
+        region = {"left": origin.x, "top": origin.y, "width": width, "height": height}
+        return np.asarray(cap.grab(region))[:,:,:3].copy()
 
 def analyze_game_view():
     frame=capture_game_frame(); result=analyze_frame(frame)
