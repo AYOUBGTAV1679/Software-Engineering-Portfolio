@@ -52,6 +52,7 @@ class App:
         self.placement_verifier = TargetPlacementVerifier(required_samples=2)
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
         self.keybindings = Keybindings(self.values.get('keybindings'))
+        self.speed_mod.bindings = self.keybindings
         self.distance_point_a = tk.DoubleVar(value=2.0)
         self.distance_point_b = tk.DoubleVar(value=6.0)
         self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
