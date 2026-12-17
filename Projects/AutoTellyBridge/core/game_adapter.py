@@ -36,6 +36,7 @@ class MinecraftSnapshot:
     camera_yaw: float
     camera_pitch: float
     support_block: Optional[tuple[int, int, int]]
+    collision_shapes: tuple[tuple[tuple[int, int, int], tuple[float, float, float, float, float, float]], ...]
     below_bridge: bool
     target_block: Optional[tuple[int, int, int]]
     target_face: Optional[str]
@@ -73,6 +74,22 @@ class MinecraftSnapshot:
         if box[0] > box[3] or box[1] > box[4] or box[2] > box[5]:
             raise AdapterProtocolError("bounding box min coordinates exceed max")
         support, block = world.get("support_block"), target.get("block")
+        raw_shapes = world.get("collision_shapes")
+        if not isinstance(raw_shapes, list):
+            raise AdapterProtocolError("world.collision_shapes must be a list")
+        shapes = []
+        for index, shape in enumerate(raw_shapes):
+            if not isinstance(shape, Mapping):
+                raise AdapterProtocolError(f"world.collision_shapes[{index}] must be an object")
+            coords = shape.get("block")
+            if not isinstance(coords, (list, tuple)) or len(coords) != 3 or any(
+                isinstance(v, bool) or not isinstance(v, int) for v in coords
+            ):
+                raise AdapterProtocolError(f"world.collision_shapes[{index}].block must be three integers")
+            bounds = _vector(shape.get("bounds"), f"world.collision_shapes[{index}].bounds", 6)
+            if bounds[0] > bounds[3] or bounds[1] > bounds[4] or bounds[2] > bounds[5]:
+                raise AdapterProtocolError("collision shape min coordinates exceed max")
+            shapes.append((tuple(coords), bounds))
         for name, value in (("world.support_block", support), ("target.block", block)):
             if value is not None and (
                 not isinstance(value, (list, tuple)) or len(value) != 3 or
@@ -93,7 +110,7 @@ class MinecraftSnapshot:
             _vector(player.get("velocity"), "player.velocity"), player["grounded"], player["sprinting"],
             box, _number(player.get("camera_yaw"), "player.camera_yaw"),
             _number(player.get("camera_pitch"), "player.camera_pitch"),
-            tuple(support) if support is not None else None, world["below_bridge"],
+            tuple(support) if support is not None else None, tuple(shapes), world["below_bridge"],
             tuple(block) if block is not None else None, face, hit,
             placement["attempted"], placement["accepted"], placement["support_below"],
         )
