@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from core.vision import analyze_frame, EdgeMotionTracker, parse_f3_coordinates
+from core.vision import (analyze_frame, EdgeMotionTracker, parse_f3_coordinates,\n                         estimate_vertical_velocity)
 
 class VisionFrameTests(unittest.TestCase):
     def test_blank_frame_has_no_candidate(self):
@@ -24,6 +24,17 @@ class VisionFrameTests(unittest.TestCase):
         self.assertIn("edge_offset_from_screen_center",result)
         self.assertIn("possible_fall_or_camera_motion",result)
         self.assertIn("warning",result)
+    def test_vertical_velocity_accepts_plausible_sample(self):
+        self.assertAlmostEqual(estimate_vertical_velocity(64.0, 63.5, 0.1), -5.0)
+
+    def test_vertical_velocity_rejects_stale_or_too_fast_sample(self):
+        self.assertIsNone(estimate_vertical_velocity(64.0, 63.0, 1.2))
+        self.assertIsNone(estimate_vertical_velocity(64.0, 50.0, 0.1))
+
+    def test_vertical_velocity_rejects_invalid_numeric_values(self):
+        self.assertIsNone(estimate_vertical_velocity(64.0, float("nan"), 0.1))
+        self.assertIsNone(estimate_vertical_velocity(64.0, 63.0, 0.0))
+
     def test_f3_xyz_parser_reads_negative_and_decimal_coordinates(self):
         coords=parse_f3_coordinates("XYZ: -12.375 / 64.000 / 105.5")
         self.assertEqual(coords,{"x":-12.375,"y":64.0,"z":105.5})
