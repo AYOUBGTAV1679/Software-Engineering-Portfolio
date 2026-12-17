@@ -118,6 +118,13 @@ class ExternalTellyPilot:
         """
         self._set_phase("landing_check", "Checking for descent and a stable landing; next cycle is locked.")
         self._saw_descent = False
+        # Do not let stale motion samples from the previous movement phase
+        # count as descent or trigger a clutch in this landing-check window.
+        # The gate must establish its own fresh sequence of F3 observations.
+        self._previous_y = None
+        self._previous_t = None
+        self._last_velocity = None
+        self._fall_samples = 0
         stable_y = []
         required_stable = max(3, self.cfg.landing_stable_samples)
         deadline = time.perf_counter() + max(0.8, self.cfg.landing_timeout_ms / 1000.0)
