@@ -105,7 +105,7 @@ class EdgeMotionTracker:
 def parse_f3_coordinates(text):
     """Parse the XYZ line copied/OCR-read from Minecraft Java F3 debug text."""
     import re
-    match=re.search(r"XYZ:\\s*(-?\\d+(?:\\.\\d+)?)\\s*/\\s*(-?\\d+(?:\\.\\d+)?)\\s*/\\s*(-?\\d+(?:\\.\\d+)?)",text,re.I)
+    match=re.search(r"XYZ:\s*(-?\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)",text,re.I)
     if not match:
         return None
     return {"x":float(match.group(1)),"y":float(match.group(2)),"z":float(match.group(3))}
