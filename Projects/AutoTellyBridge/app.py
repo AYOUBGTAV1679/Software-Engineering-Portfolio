@@ -91,6 +91,10 @@ class App:
         self.sprint = tk.BooleanVar(value=self.values.get("sprint", True))
         self.camera = tk.BooleanVar(value=self.values.get("camera_sweep", True))
         self.cps = tk.DoubleVar(value=round(1 / max(.05, self.interval.get()), 1))
+        self.turn_pixels = tk.IntVar(value=self.values.get("turn_pixels", 800))
+        self.pitch_pixels = tk.IntVar(value=self.values.get("pitch_pixels", 110))
+        self.jump_ms = tk.IntVar(value=self.values.get("jump_ms", 240))
+        self.telly_blocks = tk.IntVar(value=self.values.get("telly_blocks", 9))
         self.fall_blocks = tk.DoubleVar(value=self.values.get("fall_distance", 2.0))
         self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 3))
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
@@ -104,6 +108,14 @@ class App:
         cpsrow.pack(fill="x")
         ttk.Scale(cpsrow, from_=1.0, to=20.0, variable=self.cps, command=self._cps_changed).pack(side="left", fill="x", expand=True)
         ttk.Label(cpsrow, textvariable=self.cps, width=5).pack(side="right")
+        ttk.Label(auto, text="180° turn calibration (mouse counts)").pack(anchor="w", pady=(8, 0))
+        ttk.Spinbox(auto, textvariable=self.turn_pixels, from_=100, to=3000, increment=25, width=10).pack(anchor="w")
+        ttk.Label(auto, text="Downward aim adjustment (mouse counts)").pack(anchor="w", pady=(6, 0))
+        ttk.Spinbox(auto, textvariable=self.pitch_pixels, from_=0, to=500, increment=5, width=10).pack(anchor="w")
+        ttk.Label(auto, text="Jump phase duration (milliseconds)").pack(anchor="w", pady=(6, 0))
+        ttk.Spinbox(auto, textvariable=self.jump_ms, from_=100, to=600, increment=10, width=10).pack(anchor="w")
+        ttk.Label(auto, text="Blocks per placement burst").pack(anchor="w", pady=(6, 0))
+        ttk.Spinbox(auto, textvariable=self.telly_blocks, from_=2, to=16, width=10).pack(anchor="w")
         ttk.Label(auto, text="Camera jitter / sweep").pack(anchor="w", pady=(8, 0))
         ttk.Scale(auto, from_=0, to=160, variable=self.sweep).pack(fill="x")
         ttk.Checkbutton(auto, text="Hold sprint", variable=self.sprint).pack(anchor="w", pady=3)
@@ -138,8 +150,8 @@ class App:
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
         ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
-        note = ("Telly is a jump, turn back, place blocks underneath/behind, then turn forward again sequence. "
-                "Start currently runs the timed input prototype, not the complete Telly sequence.")
+        note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
+                "Requires mouse calibration; it cannot detect the void or verify blocks. Use a private creative world.")
         tk.Label(box, text=note, bg="#090a10", fg="#e6bd78", justify="left", wraplength=550, font=("Segoe UI", 9)).pack(fill="x", pady=(10, 0))
         ttk.Label(box, text="F7 start/resume · F8 pause · F9 emergency stop", style="Sub.TLabel").pack(anchor="w", pady=(7, 0))
         self.update_plan()
@@ -173,7 +185,14 @@ class App:
             max(0, min(160, int(self.sweep.get()))),
             max(.25, min(4, float(self.period.get()))),
             max(.05, min(1.0, float(self.interval.get()))),
-            bool(self.sprint.get()), bool(self.camera.get()))
+            bool(self.sprint.get()), False, True,
+            max(1, min(64, estimate_telly_plan(int(self.bridge_distance.get()),
+                int(self.segment_length.get()), int(self.blocks_per_turn.get()))["cycles"])),
+            max(2, min(16, int(self.telly_blocks.get()))),
+            max(100, min(600, int(self.jump_ms.get()))),
+            max(100, min(3000, int(self.turn_pixels.get()))),
+            max(0, min(500, int(self.pitch_pixels.get()))),
+            max(30, min(250, round(1000 / max(1.0, float(self.cps.get()))))), 120)
 
     def save(self):
         try:
@@ -184,7 +203,11 @@ class App:
                     "fall_distance": float(self.fall_blocks.get()),
                     "blocks_per_turn": int(self.blocks_per_turn.get()),
                     "bridge_distance": int(self.bridge_distance.get()),
-                    "segment_length": int(self.segment_length.get())}
+                    "segment_length": int(self.segment_length.get()),
+                    "turn_pixels": int(self.turn_pixels.get()),
+                    "pitch_pixels": int(self.pitch_pixels.get()),
+                    "jump_ms": int(self.jump_ms.get()),
+                    "telly_blocks": int(self.telly_blocks.get())}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
@@ -298,7 +321,7 @@ class App:
 
     def _update(self, message, count, total):
         self.status.set("Status: " + message.upper())
-        self.progress.set(f"Right-clicks sent: {count} / {total}")
+        self.progress.set(f"Placement clicks sent (not verified): {count} / {total}")
 
     def _poll_hotkeys(self):
         try:
