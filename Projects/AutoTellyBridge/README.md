@@ -23,6 +23,16 @@ The supplied upstream source README lists only:
 
 The Speed Telly mode will not make the mod work on arbitrary Minecraft versions. The normal desktop mode can send standard Windows input, but its OCR/vision limitations still apply.
 
+## Versioned Minecraft adapter contract
+
+A strict protocol validator now lives in `core/game_adapter.py`, with its
+requirements documented in `docs/GAME_ADAPTER_PROTOCOL.md`. It requires
+authoritative player velocity/bounds, world collision shapes, raycast target,
+placement outcome, and consecutive tick/sub-tick samples. Invalid or drifting
+snapshots fail closed. This defines the integration boundary; it is **not**
+a live Minecraft adapter, transport, or gameplay implementation. No adapter
+currently feeds these snapshots to the controller.
+
 ## Added upstream Speed Telly component
 
 The project now contains an additive integration component at
