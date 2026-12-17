@@ -290,10 +290,12 @@ class App:
                 self.root.after(0, lambda: self.speed_guided_status.set(message))
                 self.root.after(250, self._guided_speed_telly_tick)
             except Exception as exc:
-                self.root.after(0, lambda: self.speed_guided_status.set(f"Cannot start: {exc}"))
+                error_message = str(exc)
+                self.root.after(0, lambda message=error_message: self.speed_guided_status.set(f"Cannot start: {message}"))
         threading.Thread(target=worker, daemon=True, name="SpeedTellyGuidedStart").start()
 
     def _guided_speed_telly_tick_result(self, message):
+        self.speed_guided_busy = False
         if self.speed_guided_running:
             self.speed_guided_status.set(message)
             self.root.after(500, self._guided_speed_telly_tick)
@@ -314,8 +316,8 @@ class App:
                 state = self.speed_sequence.observe_support(world["target"])
                 if state.get("ready_to_place"):
                     msg = (f"READY: support face confirmed at {state['expected_anchor']} "
-                           f"({state['expected_face']}). Right-click once in Minecraft, "
-                           "aim at the new block, then press CONFIRM PLACED BLOCK.")
+                           f"({state['expected_face']}). Press PLACE ONE BLOCK / VERIFY "
+                           "to recheck and send one click; then aim at the new block and press again.")
                 else:
                     msg = (f"Waiting for crosshair: aim at {state.get('expected_anchor')} "
                            f"face {state.get('expected_face')} · confirmed "
