@@ -149,6 +149,16 @@ class App:
         ttk.Scale(auto, from_=0, to=160, variable=self.sweep).pack(fill="x")
         ttk.Checkbutton(auto, text="Hold sprint", variable=self.sprint).pack(anchor="w", pady=3)
         ttk.Checkbutton(auto, text="Camera movement (prototype)", variable=self.camera).pack(anchor="w")
+        self.camera_smooth_steps = tk.IntVar(value=self.values.get("camera_smooth_steps", 16))
+        self.camera_move_duration_ms = tk.IntVar(value=self.values.get("camera_move_duration_ms", 240))
+        ttk.Label(auto, text="Smooth camera interpolation steps (4-40)").pack(anchor="w", pady=(7, 0))
+        ttk.Spinbox(auto, textvariable=self.camera_smooth_steps,
+                    from_=4, to=40, increment=1, width=10).pack(anchor="w")
+        ttk.Label(auto, text="Camera movement duration (ms, 80-1200)").pack(anchor="w", pady=(5, 0))
+        ttk.Spinbox(auto, textvariable=self.camera_move_duration_ms,
+                    from_=80, to=1200, increment=20, width=10).pack(anchor="w")
+        ttk.Label(auto, text="Smoothness changes comfort and calibration only; it does not disguise automation.",
+                  style="Sub.TLabel", wraplength=500).pack(anchor="w", pady=(3, 0))
 
         actions = ttk.Frame(auto)
         actions.pack(fill="x", pady=(15, 4))
@@ -588,7 +598,9 @@ class App:
                 pitch_down_counts=max(0, min(500, int(self.pitch_pixels.get()))),
                 blocks_per_burst=max(1, min(12, int(self.blocks_per_turn.get()))),
                 place_interval_ms=max(30, min(250, round(1000 / max(1.0, float(self.cps.get()))))),
-                sprint=bool(self.sprint.get()))
+                sprint=bool(self.sprint.get()),
+                camera_smooth_steps=int(self.camera_smooth_steps.get()),
+                camera_move_duration_ms=int(self.camera_move_duration_ms.get()))
         except (ValueError, tk.TclError, KeyError) as exc:
             messagebox.showerror("Autopilot settings", str(exc))
             return
