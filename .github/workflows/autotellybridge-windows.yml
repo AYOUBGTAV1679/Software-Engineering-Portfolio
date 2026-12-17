@@ -30,7 +30,7 @@ jobs:
         run: python -m compileall -q app.py core tests
       - name: Build Windows executable
         working-directory: Projects/AutoTellyBridge
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AutoTellyBridge --collect-submodules core --exclude-module core.upstream_speed_telly app.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AutoTellyBridge --collect-submodules core --exclude-module core.upstream_speed_telly --exclude-module core.turn_path --exclude-module core.flat_line app.py
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
