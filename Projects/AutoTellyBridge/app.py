@@ -12,7 +12,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
-from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, user32
+from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, right_click, user32
 from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
@@ -177,7 +177,7 @@ class App:
         guided_buttons.pack(fill="x", pady=(3, 4))
         ttk.Button(guided_buttons, text="START GUIDED SEQUENCE",
                    command=self.start_guided_speed_telly).pack(side="left", fill="x", expand=True, padx=(0, 3))
-        ttk.Button(guided_buttons, text="AUTHORIZE / VERIFY STEP",
+        ttk.Button(guided_buttons, text="PLACE ONE BLOCK / VERIFY",
                    command=self.confirm_guided_placement).pack(side="left", fill="x", expand=True, padx=(3, 0))
         ttk.Button(utility, text="STOP GUIDED SEQUENCE",
                    command=self.stop_guided_speed_telly).pack(fill="x", pady=(2, 4))
@@ -271,6 +271,12 @@ class App:
         self.speed_guided_status.set("Reading starting ledge from F3…")
         def worker():
             try:
+                if not connect_minecraft_window(hwnd):
+                    raise RuntimeError("Could not focus Minecraft to read the starting ledge.")
+                import time
+                time.sleep(.18)
+                if user32.GetForegroundWindow() != hwnd:
+                    raise RuntimeError("Minecraft lost focus before reading the starting ledge.")
                 frame = capture_game_frame(hwnd)
                 world, _ = read_targeted_block(frame)
                 t = world["target"]
@@ -332,15 +338,41 @@ class App:
             messagebox.showwarning("Speed Telly", "Start a guided sequence first.")
             return
         if self.speed_sequence.state == "ready_to_place":
-            try:
-                step = self.speed_sequence.snapshot()
-                self.speed_sequence.use_sent()
-                self.speed_guided_status.set(
-                    f"Placement step authorized for {step['expected_destination']}. "
-                    "Now right-click ONCE in Minecraft, aim directly at the new block, "
-                    "then press CONFIRM PLACED BLOCK again to verify.")
-            except Exception as exc:
-                messagebox.showwarning("Speed Telly", str(exc))
+            if self.speed_guided_busy:
+                return
+            self.speed_guided_busy = True
+            self.speed_guided_status.set("Rechecking support face before one placement click…")
+            hwnd = self.connected_hwnd
+            def place_worker():
+                try:
+                    import time
+                    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+                        raise RuntimeError("Minecraft window disconnected; no click sent.")
+                    if not connect_minecraft_window(hwnd):
+                        raise RuntimeError("Could not focus the connected Minecraft window; no click sent.")
+                    time.sleep(.18)
+                    if user32.GetForegroundWindow() != hwnd:
+                        raise RuntimeError("Minecraft lost focus; no click sent.")
+                    frame = capture_game_frame(hwnd)
+                    world, _ = read_targeted_block(frame)
+                    check = self.speed_sequence.observe_support(world["target"])
+                    if not check.get("ready_to_place"):
+                        raise RuntimeError("Support face no longer matches. Re-aim and wait for stable confirmation; no click sent.")
+                    right_click()
+                    self.speed_sequence.use_sent()
+                    msg = (f"ONE right-click sent for {self.speed_sequence.current.destination}. "
+                           "Now aim at the newly placed block and press PLACE ONE BLOCK / VERIFY again.")
+                except Exception as exc:
+                    msg = f"Placement stopped safely: {exc}"
+                def finish_place():
+                    self.speed_guided_busy = False
+                    if self.speed_guided_running:
+                        self.speed_guided_status.set(msg)
+                try:
+                    self.root.after(0, finish_place)
+                except tk.TclError:
+                    pass
+            threading.Thread(target=place_worker, daemon=True, name="SpeedTellySinglePlacement").start()
             return
         if self.speed_sequence.state != "awaiting_placement_confirmation":
             messagebox.showwarning("Speed Telly", "Wait until the expected support face is confirmed.")
@@ -356,7 +388,13 @@ class App:
                 for sample in range(2):
                     if not self.speed_guided_running:
                         return
-                    frame = capture_game_frame(self.connected_hwnd)
+                    hwnd = self.connected_hwnd
+                    if not hwnd or not user32.IsWindow(hwnd) or not connect_minecraft_window(hwnd):
+                        raise RuntimeError("Minecraft window unavailable or could not be focused.")
+                    time.sleep(.15)
+                    if user32.GetForegroundWindow() != hwnd:
+                        raise RuntimeError("Minecraft lost focus; verification paused.")
+                    frame = capture_game_frame(hwnd)
                     world, _ = read_targeted_block(frame)
                     result = self.speed_sequence.observe_placed_block(world["target"])
                     if sample == 0 and not result.get("confirmed"):
