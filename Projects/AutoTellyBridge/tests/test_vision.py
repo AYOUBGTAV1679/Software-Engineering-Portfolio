@@ -25,6 +25,29 @@ class VisionFrameTests(unittest.TestCase):
         self.assertIn("edge_offset_from_screen_center",result)
         self.assertIn("possible_fall_or_camera_motion",result)
         self.assertIn("warning",result)
+
+    def test_tracker_resets_stability_when_candidate_jumps_to_another_edge(self):
+        tracker=EdgeMotionTracker(max_track_jump_px=100)
+        first=np.zeros((720,1280,3),dtype=np.uint8)
+        first[560:564,300:1000]=255
+        second=np.zeros((720,1280,3),dtype=np.uint8)
+        second[340:344,300:1000]=255
+        tracker.update(first)
+        tracker.update(first)
+        result=tracker.update(second)
+        self.assertTrue(result["edge_tracking_reacquired"])
+        self.assertFalse(result["stable"])
+        self.assertEqual(result["history_count"],1)
+        self.assertGreater(result["edge_track_jump_pixels"],100)
+
+    def test_tracker_stability_requires_three_continuous_frames(self):
+        tracker=EdgeMotionTracker(max_track_jump_px=100)
+        frame=np.zeros((720,1280,3),dtype=np.uint8)
+        frame[560:564,300:1000]=255
+        self.assertFalse(tracker.update(frame)["stable"])
+        self.assertFalse(tracker.update(frame)["stable"])
+        self.assertTrue(tracker.update(frame)["stable"])
+
     def test_vertical_velocity_accepts_plausible_sample(self):
         self.assertAlmostEqual(estimate_vertical_velocity(64.0, 63.5, 0.1), -5.0)
 
