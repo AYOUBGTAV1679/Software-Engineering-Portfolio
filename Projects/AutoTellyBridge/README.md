@@ -26,7 +26,7 @@ Optical flow can flag motion consistent with falling, but camera turns/pitch cha
 
 ## Safe testing
 
-Use a private creative/offline world where automation is explicitly permitted. Start on a wide platform, enable F3 if using XYZ tracking, keep Stop available, and validate edge detection manually before trusting any warning. The live tracker is diagnostic and does not currently gate movement automatically.
+Use a private creative/offline world where automation is explicitly permitted. Start on a wide platform, enable F3 if using XYZ tracking, keep Stop available, and validate edge detection manually before trusting any warning. The screen-space edge tracker remains diagnostic only. When F3 tracking is enabled, a sustained OCR-derived downward velocity triggers an emergency stop; this is a conservative failsafe, not a guaranteed fall detector.
 
 ## Build and tests
 
