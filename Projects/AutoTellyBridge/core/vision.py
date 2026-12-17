@@ -167,8 +167,8 @@ def capture_game_frame(hwnd=None):
         region = {"left": origin.x, "top": origin.y, "width": width, "height": height}
         return np.asarray(cap.grab(region))[:,:,:3].copy()
 
-def analyze_game_view():
-    frame=capture_game_frame(); result=analyze_frame(frame)
+def analyze_game_view(hwnd=None):
+    frame=capture_game_frame(hwnd); result=analyze_frame(frame)
     result["message"]=(f"{time.strftime('%H:%M:%S')} — {len(result['candidates'])} candidates; "
         f"best confidence {result['score']:.0%}. Verify visually; candidates are not confirmed block edges.")
     return result
