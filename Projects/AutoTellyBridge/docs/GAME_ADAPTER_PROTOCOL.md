@@ -66,7 +66,7 @@ Example payload:
 }
 ```
 
-`core/game_adapter.py` validates types, finite values, bounding-box ordering, raycast consistency, placement truth, supported source versions, consecutive ticks and advancing samples. A gap/regression stops the session; callers must resynchronize rather than continue with drift.
+`core/game_adapter.py` validates types, finite values, bounding-box ordering, raycast consistency, placement truth, supported source versions, consecutive ticks and the exact 400-sample-per-tick cadence. It also bounds collision-shape payloads and validates camera pitch. A gap, cadence drift or regression stops the session; callers must resynchronize rather than continue with drift.
 
 Reviewed upstream Speed Telly source versions: 1.8.9 (Forge) and 1.21.11 (Fabric). This is source compatibility only; it does not imply a particular Lunar Client build accepts custom mods.
 
