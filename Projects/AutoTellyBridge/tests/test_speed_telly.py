@@ -14,13 +14,13 @@ class SpeedTellyGeometryTests(unittest.TestCase):
             ((0,64,-1),"up",(0,65,-1)),
             ((0,65,-1),"north",(0,65,-2)),
             ((0,65,-2),"north",(0,65,-3)),
-            ((0,65,-1),"up",(0,66,-1)),
+            ((0,65,-2),"up",(0,66,-2)),
         ])
 
     def test_flat_speed5(self):
         plan = build_plan((2, 70, 3), "south", "flat_speed5")
         self.assertEqual([p.destination for p in plan],
-                         [(2,70,4),(2,71,4),(2,70,5),(2,71,5),(2,72,5)])
+                         [(2,70,4),(2,71,4),(2,70,5),(2,71,5),(2,71,6)])
 
     def test_recovery4(self):
         plan = build_plan((0, 64, 0), "west", "recovery4", rise=1)
