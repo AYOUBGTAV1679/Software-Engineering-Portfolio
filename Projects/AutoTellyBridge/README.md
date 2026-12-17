@@ -1,39 +1,31 @@
 # Auto Telly Bridge
 
-Windows desktop application with a dark/purple tabbed interface and a **calibrated, timed Telly practice sequence**. It uses ordinary Windows keyboard/mouse input only; it does not inject into Minecraft, inspect game memory, or bypass anti-cheat.
+Windows desktop practice assistant with a dark/purple tabbed interface. It sends ordinary keyboard/mouse input only and does not access Minecraft memory or bypass anti-cheat.
 
-## Controls
+## Current capabilities
 
-- **AUTO CLICKER:** Start (F7), Pause (F8), Stop (F9), click cadence (up to 20 CPS), sprint toggle, turn calibration, downward aim adjustment, jump-phase duration, and blocks per placement burst.
-- **UTILITY:** horizontal bridge distance, expected horizontal progress per cycle, blocks placed per cycle, and a fall/air-window planning value.
-- **MISC:** foreground-window check, experimental read-only screen edge hint, safety confirmations, and settings.
-- Settings are saved under the current user's AppData folder.
+- Timed Telly practice sequence with configurable jump phase, mouse turn counts, downward aim adjustment, sprint, and placement burst.
+- Bridge-length planner and configurable estimated progress/blocks per cycle.
+- Screen-space edge candidate detection using Canny + Hough line geometry.
+- Live multi-frame candidate persistence tracking and optical-flow motion warnings.
+- Optional Minecraft Java F3 XYZ OCR tracking to estimate player vertical velocity.
 
-## Telly sequence
+## Edge/player tracking limitations
 
-The sequence follows the commonly described normal-Telly pattern: sprint-jump forward, turn approximately 180 degrees in mid-air, move backward while placing a short burst beneath/behind the player, then turn forward again before chaining the next jump. The app exposes timing and mouse-count calibration because mouse sensitivity, raw-input settings, FOV, game version, frame rate, and player timing vary.
+The edge detector ranks long, near-horizontal screen lines and tracks their persistence. It reports screen-space coordinates/offset, not world-space block coordinates. Textures, GUI overlays, shadows, slabs, stairs, camera angle, resource packs, and FOV can create false positives or hide edges.
 
-Research references describe normal Telly cycles as roughly 6–7 horizontal blocks, with speed-Telly using shorter 3–4-block inclined segments. Guides also describe very high clicking rates (often 20+ CPS) and precise drag-click/aim timing. These are community practice ranges, not guaranteed constants. Sources:
-- Minecraft Wiki bridging overview: https://minecraft.wiki/w/Tutorial%3ABridging
-- Badlion Telly overview: https://www.badlion.net/minecraft-blog/how-speed-bridge-minecraft
-- Hypixel community technique guide: https://hypixel.net/threads/guide-bridging-techniques.5680251/
+The optional player tracker reads the XYZ line from Minecraft Java's F3 debug overlay. Enable F3 and install both the Python `pytesseract` package and the external Tesseract OCR application. The OCR is approximate and can fail at small GUI scales or unusual fonts. Vertical velocity is estimated from successive OCR samples; it is not a game-physics signal and may be noisy.
 
-## What the current automation does — and does not do
+Optical flow can flag motion consistent with falling, but camera turns/pitch changes can look similar. A screen-space edge candidate plus F3 position does **not** provide a full 3-D map or exact distance from the player to the platform edge. The application does not yet autonomously calculate the edge's world coordinates, predict landing reliably, or verify successful block placement. No cross-version or in-game accuracy claim is made.
 
-Start now executes a **timed Telly practice sequence**: sprint/jump phase → calibrated horizontal mouse turn → backward movement and placement burst → opposite mouse turn. It repeats for the number of cycles estimated from the requested bridge length.
+## Safe testing
 
-It is **not yet a fully autonomous or guaranteed Telly solver**:
-- The jump timing, turn distance, downward aim, and click burst must be calibrated for the user's mouse/game settings.
-- Screen analysis detects geometric horizontal-line candidates only; it cannot identify a real block edge reliably.
-- The app does not measure the player's true fall distance, understand the 3D world, detect the landing frame, or verify that each click placed a block.
-- “Clicks sent” is not the same as confirmed blocks. A failed placement can still count in the displayed click counter.
-- No in-game testing has been performed across Minecraft versions. Compatibility across all versions is not claimed.
-
-Use a private creative/offline world where automation is explicitly permitted. Begin with a short bridge over a safe platform, keep the emergency Stop button available, and tune mouse counts in small increments. Stop immediately if the camera or player moves unexpectedly.
+Use a private creative/offline world where automation is explicitly permitted. Start on a wide platform, enable F3 if using XYZ tracking, keep Stop available, and validate edge detection manually before trusting any warning. The live tracker is diagnostic and does not currently gate movement automatically.
 
 ## Build and tests
 
 - Windows 10/11, Python 3.10+
-- Local build: run `build_exe.bat`.
-- Tests: `python -m pip install -r requirements.txt pytest`, then `python -m pytest -q`.
-- GitHub Actions tests, compile-checks, and builds the Windows x64 EXE artifact.
+- Build: `build_exe.bat`
+- Tests: `python -m pip install -r requirements.txt pytest` then `python -m pytest -q`
+- Optional F3 OCR also requires the Tesseract executable installed on Windows and available on PATH.
+- GitHub Actions runs tests, compile-checks Python, and builds a Windows x64 EXE.
