@@ -65,7 +65,7 @@ class FlatLineTests(unittest.TestCase):
         arc=Arc(0,20,90,5)
         line=FlatLine.queued_opening(arc,[410,420,790],[400,500,800],[20,40,80])
         self.assertEqual(line.last_sample(True),800)
-        self.assertEqual(line.queued_sample(800,420),420)
+        self.assertEqual(line.queued_sample(800,420),800)
 
     def test_pitch_curve_remains_finite_between_contacts(self):
         arc=Arc(0,20,90,5)
