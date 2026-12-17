@@ -45,3 +45,9 @@ To measure distance to a specific destination/edge in true block coordinates, it
 ## Automatic placement verification status
 
 Automatic placement is **not implemented yet**. A right-click counter is not proof that a block was placed. A reliable cross-version verifier needs a trustworthy game-state signal (for example, selected-stack count change in Survival plus a stable target-block change check). Screen pixels alone can be ambiguous, and Creative mode does not decrement the stack. Do not treat click counts as placed blocks.
+
+## Targeted block coordinates and placement evidence
+
+The optional `core/targeting.py` adapter OCR-reads the F3 debug overlay to obtain the player's XYZ and, on layouts that expose it, the targeted block XYZ. It calculates player-to-block-center distance in world blocks. This is a true coordinate-space distance when both coordinates are read correctly, not a screen-space estimate. Minecraft versions/localizations differ; if OCR cannot identify the target line, the feature must report unavailable rather than guess.
+
+The module also includes a conservative selected-stack evidence tracker. A one-item decrease after an action proves only that an item was consumed; it does **not** prove a block was placed at the intended coordinate. Therefore the software intentionally does not label this as verified placement. Reliable automatic confirmation requires reading the resulting world block state (for example, through a version-matched in-game companion integration or an allowed server/plugin API). Creative mode has no stack decrement signal.
