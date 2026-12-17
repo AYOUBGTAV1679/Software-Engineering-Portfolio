@@ -16,7 +16,10 @@ MAX_MESSAGE_BYTES = 64 * 1024
 class _Handler(socketserver.StreamRequestHandler):
     def handle(self):
         owner = self.server.owner
-        for raw in self.rfile:
+        while True:
+            raw = self.rfile.readline(MAX_MESSAGE_BYTES + 1)
+            if not raw:
+                return
             if len(raw) > MAX_MESSAGE_BYTES:
                 self.wfile.write(b'{"ok":false,"error":"message too large"}\n')
                 owner.session.stop()
@@ -26,7 +29,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 snapshot = owner.session.accept(payload)
                 owner.on_snapshot(snapshot)
                 response = {"ok": True, "tick": snapshot.tick}
-            except (UnicodeDecodeError, json.JSONDecodeError, AdapterProtocolError, TypeError) as exc:
+            except Exception as exc:
                 owner.session.stop()
                 response = {"ok": False, "error": str(exc)}
                 self.wfile.write((json.dumps(response) + "\n").encode("utf-8"))
