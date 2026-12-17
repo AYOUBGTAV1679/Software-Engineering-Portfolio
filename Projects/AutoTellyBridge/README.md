@@ -23,6 +23,14 @@ The supplied upstream source README lists only:
 
 The Speed Telly mode will not make the mod work on arbitrary Minecraft versions. The normal desktop mode can send standard Windows input, but its OCR/vision limitations still apply.
 
+## Upstream engine audit
+
+The original Speed Telly 1.7.13 source has been inspected. Its movement and placement behavior depends on live Minecraft player velocity, grounded state, collision shapes, world raycasts, block state, and tick/render timing. The reusable Java core is only part of the implementation; the Minecraft-side adapter supplies those authoritative observations.
+
+The Windows-only controller does not currently reproduce that engine. Its timed Normal Telly sequence is not a substitute and must not be presented as equivalent. The source audit and exact integration requirements are documented in [docs/SPEED_TELLY_ENGINE_AUDIT.md](docs/SPEED_TELLY_ENGINE_AUDIT.md).
+
+The target design remains one shared upstream-derived movement/jump/camera/recovery core with separate Normal Telly and Speed Telly placement policies. No third movement system is intended. A faithful implementation still needs a reliable way to obtain live game state and apply tick-accurate actions; screenshot/OCR estimates alone do not establish parity.
+
 ## Connection and safety
 
 Use **CONNECT TO MINECRAFT** to select the game window. Inputs are sent only while Minecraft is foreground. The app requires the safety confirmations before starting. Use only in a private/offline world or another environment where automation is explicitly permitted. Keep Stop available.
