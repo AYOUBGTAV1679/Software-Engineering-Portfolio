@@ -99,3 +99,16 @@ can independently analyze movement, camera rotation, jump timing, and block
 placement patterns. The project does not hide itself or bypass anti-cheat.
 Use automation only where the server rules explicitly permit it. See
 [docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md](docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md).
+
+
+## Offline adapter snapshot replay
+
+`tools/snapshot_replay.py` replays newline-delimited JSON snapshots through the same strict `AdapterSession` validator and upstream-derived `SpeedTellyComponent` used by the runtime. It is intended for reviewing recordings from a future, permitted version-specific adapter before attempting a private-world integration test.
+
+Run from this project directory:
+
+```powershell
+python -m tools.snapshot_replay path\to\recording.jsonl --game-version 1.8.9
+```
+
+Use `-` as the recording path to read JSONL from standard input. The tool stops at the first malformed snapshot, tick gap, or sample-cadence error and reports the source line. Its output contains calculated engine frames only: `actions_dispatched` is always false, and it never sends keyboard/mouse input or connects to Minecraft. Tests cover valid sequential replay, empty recordings, malformed JSON, tick gaps, and cadence drift.
