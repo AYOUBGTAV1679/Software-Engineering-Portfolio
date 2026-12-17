@@ -67,4 +67,4 @@ class SpeedTellyRuntime:
 
     @property
     def running(self):
-        return self._started and self.transport.address is not None
+        return self._started and self.transport.address is not None and self.transport.session.active
