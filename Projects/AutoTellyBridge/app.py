@@ -177,7 +177,7 @@ class App:
         guided_buttons.pack(fill="x", pady=(3, 4))
         ttk.Button(guided_buttons, text="START GUIDED SEQUENCE",
                    command=self.start_guided_speed_telly).pack(side="left", fill="x", expand=True, padx=(0, 3))
-        ttk.Button(guided_buttons, text="CONFIRM PLACED BLOCK",
+        ttk.Button(guided_buttons, text="AUTHORIZE / VERIFY STEP",
                    command=self.confirm_guided_placement).pack(side="left", fill="x", expand=True, padx=(3, 0))
         ttk.Button(utility, text="STOP GUIDED SEQUENCE",
                    command=self.stop_guided_speed_telly).pack(fill="x", pady=(2, 4))
@@ -284,12 +284,22 @@ class App:
                 self.root.after(0, lambda: self.speed_guided_status.set(f"Cannot start: {exc}"))
         threading.Thread(target=worker, daemon=True, name="SpeedTellyGuidedStart").start()
 
+    def _guided_speed_telly_tick_result(self, message):
+        if self.speed_guided_running:
+            self.speed_guided_status.set(message)
+            self.root.after(500, self._guided_speed_telly_tick)
+
     def _guided_speed_telly_tick(self):
         if not self.speed_guided_running or self.speed_guided_busy:
             return
         self.speed_guided_busy = True
         def worker():
             try:
+                if self.speed_sequence.state == "awaiting_placement_confirmation":
+                    msg = ("Placement step authorized. Place ONE block manually, aim at that "
+                           "new block, then press AUTHORIZE / VERIFY STEP.")
+                    self.root.after(0, lambda: self._guided_speed_telly_tick_result(msg))
+                    return
                 frame = capture_game_frame(self.connected_hwnd)
                 world, _ = read_targeted_block(frame)
                 state = self.speed_sequence.observe_support(world["target"])
