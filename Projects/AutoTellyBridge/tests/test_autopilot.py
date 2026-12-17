@@ -154,6 +154,40 @@ def test_landing_guard_discards_stale_motion_samples(monkeypatch):
     assert observed == [(None, None, None, 0)]
 
 
+def test_emergency_clutch_is_one_bounded_interaction_and_releases_inputs(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, clutch_duration_ms=200))
+    monkeypatch.setattr(pilot, "_guard", lambda: True)
+    clicks = []
+    releases = []
+    monkeypatch.setattr(autopilot.inp, "release_all", lambda: releases.append(True))
+    monkeypatch.setattr(autopilot.inp, "mouse_move_relative", lambda *_args: None)
+    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+
+    pilot._emergency_clutch()
+
+    assert len(clicks) == 1
+    assert pilot._clutch_used is True
+    assert pilot.stop_event.is_set()
+    assert len(releases) == 2
+
+
+def test_emergency_clutch_cannot_be_repeated(monkeypatch):
+    from core import autopilot
+
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1))
+    pilot._clutch_used = True
+    clicks = []
+    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
+
+    pilot._emergency_clutch()
+
+    assert clicks == []
+    assert pilot.stop_event.is_set()
+
+
 def test_pilot_config_rejects_out_of_range_input_values():
     import pytest
 
