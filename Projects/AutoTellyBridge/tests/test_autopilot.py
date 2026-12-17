@@ -12,6 +12,7 @@ def test_f3_descent_requires_multiple_fast_downward_samples(monkeypatch):
     monkeypatch.setattr("core.autopilot.read_f3_coordinates", lambda frame: next(readings))
     monkeypatch.setattr("core.autopilot.time.perf_counter", lambda: next(ticks))
     assert pilot._sample_fall() is False
+    assert pilot._sample_fall() is False
     assert pilot._sample_fall() is True
 
 
