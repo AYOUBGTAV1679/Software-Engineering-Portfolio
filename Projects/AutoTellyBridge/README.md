@@ -94,7 +94,7 @@ The uploaded source identifies DanielAtias as original developer, GriGlow as pla
 
 The external autopilot now uses `core/camera_motion.py` for deterministic quintic camera interpolation. The curve eases in and out with zero endpoint velocity and acceleration, and the generated integer mouse deltas add up exactly to the requested camera movement. This is intended to reduce abrupt camera motion and improve control comfort. It does not simulate a human operator, randomize inputs, or conceal automation from anti-cheat.
 
-The exact upstream-to-project feature boundary is documented in `docs/SPEED_TELLY_PORT_AUDIT.md`. In particular, the upstream adaptive movement/recovery solver and its live Minecraft raycast/world-state dependencies are not fully integrated into this external Windows controller.
+Yaw turns and pitch adjustments now use separate deterministic, bounded camera curves. They preserve exact total mouse displacement and are intended for smoother control only; they do not imitate a human or conceal automation. The exact upstream-to-project feature boundary is documented in `docs/SPEED_TELLY_PORT_AUDIT.md`. In particular, the upstream adaptive movement/recovery solver and its live Minecraft raycast/world-state dependencies are not fully integrated into this external Windows controller.
 
 ## Experimental calibrated external autopilot (landing-gated)
 
