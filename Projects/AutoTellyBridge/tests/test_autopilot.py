@@ -125,3 +125,30 @@ def test_landing_guard_rejects_slow_vertical_drift(monkeypatch):
     monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
+
+
+def test_landing_guard_discards_stale_motion_samples(monkeypatch):
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_timeout_ms=800))
+    pilot._previous_y = 64.0
+    pilot._previous_t = 12.0
+    pilot._last_velocity = -9.0
+    pilot._fall_samples = 3
+    monkeypatch.setattr(pilot, "_guard", lambda: True)
+    observed = []
+
+    def sample():
+        observed.append((
+            pilot._previous_y, pilot._previous_t,
+            pilot._last_velocity, pilot._fall_samples,
+        ))
+        pilot.stop_event.set()
+        return False
+
+    monkeypatch.setattr(pilot, "_sample_fall", sample)
+    clock = [0.0]
+    def advance_clock():
+        clock[0] += 0.01
+        return clock[0]
+    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    assert pilot._wait_for_landing() is False
+    assert observed == [(None, None, None, 0)]
