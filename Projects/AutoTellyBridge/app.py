@@ -505,6 +505,8 @@ class App:
                     "turn_pixels": int(self.turn_pixels.get()),
                     "pitch_pixels": int(self.pitch_pixels.get()),
                     "jump_ms": int(self.jump_ms.get()),
+                    "camera_smooth_steps": int(self.camera_smooth_steps.get()),
+                    "camera_move_duration_ms": int(self.camera_move_duration_ms.get()),
                     "telly_blocks": int(self.blocks_per_turn.get()),
                     "edge_distance_calibration": self.distance_calibrator.to_dict()}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
