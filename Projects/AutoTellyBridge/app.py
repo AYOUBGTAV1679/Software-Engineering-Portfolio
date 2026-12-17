@@ -275,12 +275,13 @@ class App:
     def _edge_monitor_tick(self):
         if not self.edge_monitor_running:
             return
+        use_f3 = bool(self.track_f3_position.get())
         def worker():
             try:
                 frame = capture_game_frame()
                 result = self.edge_tracker.update(frame)
                 player_text = ""
-                if self.track_f3_position.get():
+                if use_f3:
                     player = self.edge_tracker.update_player_position(frame)
                     player_text = (f" | XYZ {player['player_xyz']} | "
                                    f"Y speed {player['vertical_velocity_blocks_per_second']} blocks/s | "
@@ -295,7 +296,7 @@ class App:
                 if result["possible_fall_or_camera_motion"]:
                     message += " | WARNING: possible fall OR camera movement"
                 message += player_text
-                if self.track_f3_position.get() and "falling=True" in player_text:
+                if use_f3 and "falling=True" in player_text:
                     message += " | F3 FALL WARNING"
             except Exception as exc:
                 message = f"Vision: {exc}"
