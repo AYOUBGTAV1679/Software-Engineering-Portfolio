@@ -1,53 +1,49 @@
 # Auto Telly Bridge
 
-Windows external-input controller and guided session tracker for Minecraft Java. It sends ordinary keyboard and mouse events; it does not inject into the game process, read game memory, or bypass anti-cheat systems.
+Windows external-input controller with a compact dark/purple tabbed UI and a configurable Telly practice planner. It sends ordinary desktop keyboard/mouse events; it does not inject into Minecraft, read game memory, or bypass anti-cheat systems.
 
-## Current capabilities
+## UI and controls
 
-- Windows desktop controls with F7 start/resume, F8 pause, and F9 emergency stop.
-- Configurable timed forward/sprint input, camera sweep, and right-click interval.
-- Experimental, read-only screenshot analysis for near-horizontal line candidates.
-- Destination-length tracker for a manually supervised bridge session.
-- Session calibration requires explicit confirmation of forward direction and a world where automation is permitted.
-- Guided workflow requires a user to inspect/confirm the edge and separately confirm each placed block.
-- Settings persist in the user's AppData directory.
+- Three tabs inspired by the supplied reference: **Auto Clicker**, **Utility**, and **Misc**.
+- Start (F7), Pause (F8), and Stop (F9).
+- Configurable click rate up to 20 CPS, camera movement amount, sprint toggle, bridge length, fall/air-window planning value, horizontal progress per Telly cycle, and blocks placed per turn.
+- Settings persist in AppData.
+- Screen analysis remains a read-only experimental diagnostic.
 
-## Important limitation
+## Telly mechanics research
 
-This is **not an autonomous Telly Bridge solver**. The screenshot detector does not reliably identify Minecraft block faces, determine player orientation, estimate world coordinates, track a destination in 3D, or verify block placement. The guided tracker records user confirmations; it does not independently verify the game state. The timed input controller is separate and must not be treated as vision-guided.
+Telly bridging is not simply continuous right-clicking while walking. Descriptions commonly define a cycle as sprint-jumping forward, turning back in mid-air, placing blocks beneath/behind the player, then turning forward again before landing and repeating. The exact number varies with the player's jump, aim, clicking rate, and whether it is normal or speed Telly.
 
-Do not rely on the current edge heuristic to move or place blocks. A genuine autonomous solver still needs a validated Minecraft scene-understanding model, calibrated camera/player geometry, world-space target tracking, reliable placement feedback, and extensive in-game testing across supported versions and resolutions.
+For an initial **practice estimate**, the planner defaults to:
+- 6 horizontal blocks of progress per cycle.
+- 3 blocks placed during each placement turn.
+- A configurable fall/air-window value, default 2 blocks.
 
-## Experimental vision observer
+These are adjustable starting assumptions, **not universal Telly constants**. Some community guides describe normal Telly segments around 6–7 blocks, while speed-Telly descriptions use shorter 3–4 block segments and an incline. Reports also differ on required CPS: some guides cite 20+ CPS, while community accounts report lower values depending on method and execution. The app therefore exposes the values rather than pretending one fixed number works for every player or server.
 
-Press **Analyze Minecraft screen** while Minecraft is the foreground window. The app captures the primary display and reports a possible near-horizontal edge candidate. The heuristic strength is not a probability and does not establish that the line is a platform edge. No screenshot is uploaded or stored by this feature.
+The planner estimates:
+- cycles = ceiling(bridge length / horizontal progress per cycle)
+- planned blocks = cycles × blocks placed per turn
 
-The image-analysis function is separated from capture and has automated tests using synthetic frames. These tests validate basic image-processing behavior only; they do not validate real Minecraft gameplay.
+This is a rough inventory/practice estimate. It does not calculate exact game physics, detect actual falling distance, confirm successful block placement, or drive the camera through the real 180-degree Telly sequence.
 
-## Guided destination workflow
+## Current implementation status — important
 
-1. Set the target length in blocks.
-2. Confirm the forward direction and that the test world permits automation.
-3. Press **Calibrate**.
-4. Press **Check edge** and inspect the Minecraft scene yourself.
-5. Use **Confirm edge / block** to record the edge confirmation, manually place one block, then press it again to record the placement.
-6. Repeat until the target count is reached. Use **Abort** or F9 to stop.
+The Start button still runs the legacy timed input prototype (forward/sprint, configured click cadence, optional small camera sweep). It **does not yet perform a genuine Telly cycle**: there is no calibrated 180-degree turn, no reliable player/edge tracking, no live fall-distance measurement, and no per-block placement verification. The fall/air-window field is currently a planning value only, not an automatic fall trigger. Do not treat the app as an autonomous bridge solver or use it in competitive multiplayer.
 
-The guided tracker does not send placement input. This avoids treating an uncertain visual line as a safe placement instruction.
+A complete autonomous solver requires robust scene understanding, player/camera calibration, world-space destination tracking, a validated movement/turn/placement state machine, placement feedback, and repeated in-game tests across versions/resolutions.
 
 ## Build and test
 
-- Windows 10/11
-- Python 3.10+
-- Run `build_exe.bat` to build locally.
-- Run `python -m pip install -r requirements.txt pytest` then `python -m pytest -q` to run tests.
+- Windows 10/11, Python 3.10+
+- Local build: run `build_exe.bat`.
+- Tests: `python -m pip install -r requirements.txt pytest` then `python -m pytest -q`.
+- GitHub Actions runs tests, compile checks, and builds a Windows x64 EXE artifact.
 
-GitHub Actions runs unit tests, Python compile checks, and creates a Windows x64 executable artifact.
+## References
 
-## Controls
+- Minecraft Wiki, bridging methods: https://minecraft.wiki/w/Tutorial%3ABridging
+- Badlion, speed-bridging guide and Telly description: https://www.badlion.net/minecraft-blog/how-speed-bridge-minecraft
+- Hypixel community guide, Telly cycle and normal/speed Telly distinctions: https://hypixel.net/threads/guide-bridging-techniques.5680251/
 
-- F7: Start/resume timed input controller
-- F8: Pause
-- F9: Emergency stop
-
-Use only in offline worlds or private environments where automation is explicitly permitted.
+Use only in offline/private environments where automation is explicitly permitted.
