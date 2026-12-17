@@ -49,6 +49,7 @@ class SpeedTellyRuntimeTests(unittest.TestCase):
             stream.write((json.dumps({"token": runtime.transport.auth_token}) + "\n").encode())
             stream.flush()
             self.assertTrue(json.loads(stream.readline())["authenticated"])
+            stream.close()
         # The authenticated producer closing its socket invalidates the live
         # game state; the runtime must not keep stale movement frames alive.
         import time
