@@ -1,6 +1,7 @@
 import unittest
 import numpy as np
-from core.vision import (analyze_frame, EdgeMotionTracker, parse_f3_coordinates,\n                         estimate_vertical_velocity)
+from core.vision import (analyze_frame, EdgeMotionTracker, parse_f3_coordinates,
+                         estimate_vertical_velocity)
 
 class VisionFrameTests(unittest.TestCase):
     def test_blank_frame_has_no_candidate(self):
