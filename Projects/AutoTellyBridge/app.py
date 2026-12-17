@@ -59,6 +59,7 @@ class App:
         self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
         self.edge_monitor_running = False
         self.track_f3_position = tk.BooleanVar(value=False)
+        self.manual_face_confirm = tk.BooleanVar(value=False)
         self.connection_status = tk.StringVar(value="Minecraft: not connected")
         self.connected_hwnd = None
         self._build_ui()
@@ -200,6 +201,7 @@ class App:
         self.vision_status = tk.StringVar(value="Vision: not analyzed — experimental screen-space tracker")
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
         ttk.Checkbutton(misc, text="Read player XYZ from F3 overlay (optional Tesseract OCR)", variable=self.track_f3_position).pack(anchor="w", pady=(6, 0))
+        ttk.Checkbutton(misc, text="I will manually confirm the requested block face when F3 does not show hit-face data", variable=self.manual_face_confirm).pack(anchor="w", pady=(4, 0))
         ttk.Label(misc, text="Enable F3 in Minecraft. XYZ tracking estimates vertical speed from successive readings. Install Tesseract OCR and Python pytesseract for this option.", style="Sub.TLabel", wraplength=490).pack(anchor="w")
         ttk.Label(misc, text="PLACEMENT CHECK (keep the crosshair on the newly placed block)", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 2))
         ttk.Entry(misc, textvariable=self.expected_block_id).pack(fill="x")
@@ -313,7 +315,8 @@ class App:
                     return
                 frame = capture_game_frame(self.connected_hwnd)
                 world, _ = read_targeted_block(frame)
-                state = self.speed_sequence.observe_support(world["target"])
+                state = self.speed_sequence.observe_support(
+                    world["target"], manual_face_confirmed=self.manual_face_confirm.get())
                 if state.get("ready_to_place"):
                     msg = (f"READY: support face confirmed at {state['expected_anchor']} "
                            f"({state['expected_face']}). Press PLACE ONE BLOCK / VERIFY "
@@ -357,7 +360,8 @@ class App:
                         raise RuntimeError("Minecraft lost focus; no click sent.")
                     frame = capture_game_frame(hwnd)
                     world, _ = read_targeted_block(frame)
-                    check = self.speed_sequence.observe_support(world["target"])
+                    check = self.speed_sequence.observe_support(
+                        world["target"], manual_face_confirmed=self.manual_face_confirm.get())
                     if not check.get("ready_to_place"):
                         raise RuntimeError("Support face no longer matches. Re-aim and wait for stable confirmation; no click sent.")
                     right_click()
