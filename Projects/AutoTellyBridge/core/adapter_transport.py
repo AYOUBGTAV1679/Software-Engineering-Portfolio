@@ -66,6 +66,11 @@ class _Handler(socketserver.StreamRequestHandler):
                     return
                 self.wfile.write((json.dumps(response) + "\n").encode("utf-8"))
         finally:
+            owner.session.stop()
+            try:
+                owner.on_stopped()
+            except Exception:
+                pass
             owner._producer_lock.release()
 
 
