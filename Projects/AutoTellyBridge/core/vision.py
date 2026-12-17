@@ -1,7 +1,7 @@
 """Experimental screen observer for Minecraft platform-edge hints.
 
-This module only reads screenshots. It never controls the player or places blocks.
-The heuristic is a diagnostic aid, not a validated platform detector.
+Read-only diagnostic module. The detector returns geometric candidates, not
+semantic proof that a line is a block edge. It must not drive player movement.
 """
 from __future__ import annotations
 
@@ -10,35 +10,27 @@ import time
 
 
 class VisionUnavailable(RuntimeError):
-    pass
+    """Raised when screen capture or vision dependencies are unavailable."""
 
 
-def analyze_game_view():
-    """Capture the primary display and look for long near-horizontal edges.
+def analyze_frame(frame):
+    """Analyze a BGR/RGB screenshot array and return the strongest edge hint.
 
-    Minecraft must be the foreground window. Returns a human-readable result
-    plus a confidence-like heuristic score; the score is not a probability.
+    The heuristic is deliberately exposed separately from screen capture so
+    it can be unit-tested with synthetic frames. Coordinates refer to frame.
     """
     try:
         import cv2
-        import mss
         import numpy as np
     except ImportError as exc:
-        raise VisionUnavailable(
-            "Vision dependencies are missing. Rebuild/install requirements.txt."
-        ) from exc
+        raise VisionUnavailable("Install the vision dependencies from requirements.txt.") from exc
 
-    from .win_input import minecraft_is_foreground
-
-    if not minecraft_is_foreground():
-        raise VisionUnavailable("Minecraft must be the active foreground window.")
-
-    with mss.mss() as capture:
-        monitor = capture.monitors[1]
-        frame = np.asarray(capture.grab(monitor))[:, :, :3]
-
+    if frame is None or not isinstance(frame, np.ndarray) or frame.ndim != 3:
+        raise ValueError("frame must be a non-empty 3-channel image")
     height, width = frame.shape[:2]
-    # Inspect the lower-middle gameplay area, excluding most HUD corners.
+    if height < 80 or width < 80:
+        raise ValueError("frame is too small for edge analysis")
+
     x0, x1 = int(width * 0.15), int(width * 0.85)
     y0, y1 = int(height * 0.38), int(height * 0.92)
     roi = frame[y0:y1, x0:x1]
@@ -59,30 +51,50 @@ def analyze_game_view():
             dx, dy = xb - xa, yb - ya
             length = math.hypot(dx, dy)
             angle = abs(math.degrees(math.atan2(dy, dx)))
-            # Keep near-horizontal candidates in the lower gameplay region.
             if angle <= 18 and length > best_length:
                 best_length = length
-                best_line = (xa, ya, xb, yb)
+                best_line = (x0 + xa, y0 + ya, x0 + xb, y0 + yb)
 
-    score = min(1.0, best_length / max(1, roi.shape[1] * 0.55))
-    stamp = time.strftime("%H:%M:%S")
+    score = min(1.0, best_length / max(1, (x1 - x0) * 0.55))
     if best_line is None or score < 0.20:
-        return {
-            "detected": False, "score": score,
-            "message": f"{stamp} — no clear platform-edge candidate",
-        }
+        return {"detected": False, "score": score, "line": None, "center": None}
 
     xa, ya, xb, yb = best_line
-    # Coordinates are relative to the full display, useful for diagnostics.
-    center_x = x0 + (xa + xb) // 2
-    center_y = y0 + (ya + yb) // 2
     return {
         "detected": True,
         "score": score,
-        "line": (x0 + xa, y0 + ya, x0 + xb, y0 + yb),
-        "center": (center_x, center_y),
-        "message": (
-            f"{stamp} — possible edge at ({center_x}, {center_y}); "
-            f"heuristic strength {score:.0%}. Verify visually."
-        ),
+        "line": best_line,
+        "center": ((xa + xb) // 2, (ya + yb) // 2),
     }
+
+
+def analyze_game_view():
+    """Capture the primary display and analyze it while Minecraft is foreground."""
+    try:
+        import mss
+        import numpy as np
+    except ImportError as exc:
+        raise VisionUnavailable(
+            "Vision dependencies are missing. Rebuild/install requirements.txt."
+        ) from exc
+
+    from .win_input import minecraft_is_foreground
+
+    if not minecraft_is_foreground():
+        raise VisionUnavailable("Minecraft must be the active foreground window.")
+
+    with mss.mss() as capture:
+        monitor = capture.monitors[1]
+        frame = np.asarray(capture.grab(monitor))[:, :, :3]
+
+    result = analyze_frame(frame)
+    stamp = time.strftime("%H:%M:%S")
+    if not result["detected"]:
+        result["message"] = f"{stamp} — no clear platform-edge candidate"
+    else:
+        x, y = result["center"]
+        result["message"] = (
+            f"{stamp} — possible edge at ({x}, {y}); "
+            f"heuristic strength {result['score']:.0%}. Verify visually."
+        )
+    return result
