@@ -123,7 +123,9 @@ class ExternalTellyPilot:
         steps = self.cfg.camera_smooth_steps
         duration = self.cfg.camera_move_duration_ms / 1000.0
         started = time.perf_counter()
-        for index, (step_x, step_y) in enumerate(relative_steps(dx, dy, steps), start=1):
+        curve = "turn" if dx and not dy else ("pitch" if dy and not dx else "smooth")
+        bias = -0.06 if curve == "turn" else (0.04 if curve == "pitch" else 0.0)
+        for index, (step_x, step_y) in enumerate(relative_steps(dx, dy, steps, curve, bias), start=1):
             if not self._guard():
                 return False
             if step_x or step_y:
