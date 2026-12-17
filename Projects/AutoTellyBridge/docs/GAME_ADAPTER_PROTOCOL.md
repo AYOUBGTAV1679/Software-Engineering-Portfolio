@@ -83,7 +83,9 @@ an authentication acknowledgement before sending snapshots. Only one
 authenticated producer may own the ordered tick stream; unauthenticated
 connections cannot invalidate the active session. Messages are capped at
 64 KiB and validated before the callback receives a `MinecraftSnapshot`.
-Invalid payloads or callback errors stop the logical session. The token is
+An authenticated producer idle for more than two seconds is disconnected and
+its session is stopped; after timeout, the adapter must reconnect using the
+fresh token from a newly started transport session. Invalid payloads or callback errors stop the logical session. The token is
 local-session authentication, not a defense against malware already running
 with the same user's permissions. The transport is not currently started by
 the GUI and no game-side adapter is supplied.
