@@ -34,3 +34,22 @@ def relative_steps(dx: int, dy: int, steps: int):
         delta_x, delta_y = target_x - sent_x, target_y - sent_y
         sent_x, sent_y = target_x, target_y
         yield delta_x, delta_y
+
+
+CAMERA_COMFORT_PROFILES = {
+    "responsive": (12, 160),
+    "balanced": (16, 240),
+    "gentle": (24, 420),
+}
+
+
+def comfort_profile(name: str) -> tuple[int, int]:
+    """Return deterministic (interpolation steps, duration_ms) comfort settings.
+
+    Profiles tune visual smoothness only; they do not alter click cadence or
+    attempt to imitate a person or evade anti-cheat systems.
+    """
+    try:
+        return CAMERA_COMFORT_PROFILES[name]
+    except (KeyError, TypeError):
+        raise ValueError("unknown camera comfort profile") from None
