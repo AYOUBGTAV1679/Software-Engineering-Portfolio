@@ -7,11 +7,13 @@ from __future__ import annotations
 import json
 import os
 import tkinter as tk
+import threading
 from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
+from core.vision import analyze_game_view, VisionUnavailable
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -27,8 +29,8 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Auto Telly Bridge — External Controller")
-        root.geometry("600x550")
-        root.minsize(560, 510)
+        root.geometry("620x620")
+        root.minsize(580, 580)
         root.configure(bg="#10151d")
         self.values = DEFAULTS.copy()
         try:
@@ -102,6 +104,11 @@ class App:
             side="left", expand=True, fill="x", padx=5)
         ttk.Button(controls, text="STOP (F9)", command=self.stop).pack(
             side="left", expand=True, fill="x", padx=(5, 0))
+        ttk.Button(box, text="Analyze Minecraft screen", command=self.analyze_view).pack(fill="x", pady=(0, 6))
+        self.vision_status = tk.StringVar(
+            value="Vision: not analyzed — analysis is experimental and read-only")
+        ttk.Label(box, textvariable=self.vision_status, style="Sub.TLabel",
+                  wraplength=560).pack(anchor="w", pady=(2, 6))
         ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
 
         note = ("Prototype only: timed input, not a vision-guided Telly solver. "
@@ -144,6 +151,23 @@ class App:
                 "Open Minecraft Java and make its game window visible, then press Start.")
             return
         self.engine.start(cfg)
+
+    def analyze_view(self):
+        self.vision_status.set("Vision: capturing and analyzing screen…")
+        def worker():
+            try:
+                result = analyze_game_view()
+                message = "Vision: " + result["message"]
+            except VisionUnavailable as exc:
+                message = "Vision: " + str(exc)
+            except Exception as exc:
+                message = f"Vision error: {exc}"
+            try:
+                self.root.after(0, lambda: self.vision_status.set(message))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, daemon=True,
+                         name="MinecraftScreenObserver").start()
 
     def pause(self):
         self.engine.pause()
