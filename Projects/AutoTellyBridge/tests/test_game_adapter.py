@@ -82,6 +82,31 @@ class AdapterContractTests(unittest.TestCase):
             session.accept(payload(2, 400))
         self.assertFalse(session.active)
 
+    def test_rejects_boolean_protocol_version(self):
+        data = payload()
+        data["protocol_version"] = True
+        with self.assertRaises(AdapterProtocolError):
+            MinecraftSnapshot.from_payload(data)
+
+    def test_rejects_sample_cadence_drift(self):
+        session = AdapterSession("1.8.9")
+        session.accept(payload(1, 400))
+        with self.assertRaises(AdapterProtocolError):
+            session.accept(payload(2, 401))
+        self.assertFalse(session.active)
+
+    def test_rejects_excessive_collision_shapes(self):
+        data = payload()
+        data["world"]["collision_shapes"] *= 257
+        with self.assertRaises(AdapterProtocolError):
+            MinecraftSnapshot.from_payload(data)
+
+    def test_rejects_camera_pitch_out_of_range(self):
+        data = payload()
+        data["player"]["camera_pitch"] = 91
+        with self.assertRaises(AdapterProtocolError):
+            MinecraftSnapshot.from_payload(data)
+
     def test_version_change_stops_session(self):
         session = AdapterSession("1.8.9")
         data = payload()
