@@ -112,6 +112,11 @@ class EdgeMotionTracker:
                 "screen_offset":chosen["screen_offset"]})
         result["association_distance"] = association_distance
         result["tracking_selection"] = selection
+        reacquired = selection == "reacquired_best_candidate"
+        # A large discontinuity is a fresh candidate, not a trusted tracked edge.
+        # Do not let one unrelated line trigger an edge-near action.
+        if reacquired:
+            self.history.clear()
         self.previous_center=result["center"] if result["detected"] else None
         gray=cv2.cvtColor(frame[:,:,:3],cv2.COLOR_BGR2GRAY)
         flow_y=motion=0.
@@ -122,18 +127,20 @@ class EdgeMotionTracker:
             flow_y=float(np.median(fy))
             motion=float(np.percentile(np.sqrt(fx*fx+fy*fy),75))
         self.previous_gray=gray
-        self.history.append(result["center"] if result["detected"] else None)
+        self.history.append(result["center"] if result["detected"] and not reacquired else None)
         valid=[p for p in self.history if p is not None]
         stable=len(self.history)>=3 and all(p is not None for p in list(self.history)[-3:])
         center=result["center"]
         offset=(center[0]-w//2,center[1]-h//2) if center else None
-        near=bool(center and center[1]>=h-self.near_pixels)
+        near=bool(stable and center and center[1]>=h-self.near_pixels)
         # This is intentionally only a warning: camera pitch/turn can mimic falling.
         motion_warning=bool(len(self.history)>1 and flow_y < -2.5 and motion>1.8)
         state="NO_EDGE" if not result["detected"] else ("EDGE_TRACKED" if stable else "EDGE_CANDIDATE")
+        if reacquired: state="EDGE_REACQUIRED_UNTRUSTED"
         if near: state="EDGE_NEAR_SCREEN_BOTTOM"
         if motion_warning: state="POSSIBLE_FALL_OR_CAMERA_MOTION"
-        result.update({"state":state,"stable":stable,"history_count":len(valid),
+        result.update({"state":state,"stable":stable,"tracking_reacquired":reacquired,
+            "edge_action_safe":bool(stable and not reacquired),"history_count":len(valid),
             "edge_offset_from_screen_center":offset,"edge_near_screen_bottom":near,
             "median_vertical_flow":round(flow_y,2),"motion_magnitude_p75":round(motion,2),
             "possible_fall_or_camera_motion":motion_warning,
