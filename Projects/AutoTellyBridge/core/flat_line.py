@@ -40,7 +40,7 @@ class FlatLine:
         if args and isinstance(args[0],Arc):
             arc,times,pitches=args[:3]
             gentle=args[3] if len(args)>3 else False
-            self._init_schedule(arc,times,times,pitches,gentle)
+            self._init_schedule(arc,times,times,pitches,gentle,same_schedule=True)
         else:
             start,duration,arc,from_pitch,to_pitch,bias=args
             self.start=int(start); self.duration=int(duration); self.arc=arc
@@ -50,11 +50,11 @@ class FlatLine:
 
     @classmethod
     def queued_opening(cls,arc,polls,ticks,pitches):
-        obj=cls.__new__(cls); obj._init_schedule(arc,polls,ticks,pitches,False); return obj
+        obj=cls.__new__(cls); obj._init_schedule(arc,polls,ticks,pitches,False,same_schedule=False); return obj
 
-    def _init_schedule(self,arc,polls,times,pitches,gentle):
+    def _init_schedule(self,arc,polls,times,pitches,gentle,same_schedule):
         self.arc=arc; self.gentle_entry=bool(gentle)
-        self.contact_times=list(polls); self.stroke_times=list(times); self.contact_pitches=list(pitches)
+        self.contact_times=list(polls); self.stroke_times=self.contact_times if same_schedule else list(times); self.contact_pitches=list(pitches)
         if len(self.contact_times)<2 or len(self.stroke_times)!=len(self.contact_pitches):
             raise ValueError("contact schedules need at least two aligned samples")
         self.start=int(times[0]); self.duration=int(times[-1]-self.start)
