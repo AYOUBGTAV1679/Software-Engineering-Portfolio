@@ -52,8 +52,26 @@ class EdgeMotionTracker:
     def __init__(self,history=6,near_pixels=95):
         self.history=deque(maxlen=max(2,history)); self.near_pixels=float(near_pixels)
         self.previous_gray=None
+        self.previous_player_y=None
+        self.previous_player_time=None
     def reset(self):
         self.history.clear(); self.previous_gray=None
+        self.previous_player_y=None; self.previous_player_time=None
+
+    def update_player_position(self, frame, timestamp=None):
+        """Read F3 XYZ and estimate vertical velocity from successive samples."""
+        now=time.perf_counter() if timestamp is None else float(timestamp)
+        coords=read_f3_coordinates(frame)
+        velocity=None
+        if self.previous_player_y is not None and self.previous_player_time is not None:
+            dt=max(.001,now-self.previous_player_time)
+            velocity=(coords["y"]-self.previous_player_y)/dt
+        self.previous_player_y=coords["y"]
+        self.previous_player_time=now
+        return {"player_xyz":coords,
+                "vertical_velocity_blocks_per_second":round(velocity,3) if velocity is not None else None,
+                "falling_by_y_motion":bool(velocity is not None and velocity < -1.0),
+                "position_source":"Minecraft F3 XYZ OCR"}
     def update(self,frame):
         cv2,np=_deps(); result=analyze_frame(frame); h,w=frame.shape[:2]
         gray=cv2.cvtColor(frame[:,:,:3],cv2.COLOR_BGR2GRAY)
