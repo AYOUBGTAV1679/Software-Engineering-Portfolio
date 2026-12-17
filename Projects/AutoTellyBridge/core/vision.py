@@ -141,6 +141,10 @@ def capture_game_frame():
     hwnd = info["hwnd"]
     import ctypes
     user32 = ctypes.windll.user32
+    user32.GetClientRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+    user32.GetClientRect.restype = ctypes.wintypes.BOOL
+    user32.ClientToScreen.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.POINT)]
+    user32.ClientToScreen.restype = ctypes.wintypes.BOOL
     rect = ctypes.wintypes.RECT()
     if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
         raise VisionUnavailable("Could not read the Minecraft client window bounds.")
