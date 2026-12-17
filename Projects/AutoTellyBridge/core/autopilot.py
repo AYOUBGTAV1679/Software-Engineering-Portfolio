@@ -228,18 +228,17 @@ class ExternalTellyPilot:
             self.stop_event.set()
             return
         self._clutch_used = True
-        self._set_phase("clutch", "FALL DETECTED: one bounded downward-aim block-clutch attempt.")
+        self._set_phase("clutch", "FALL DETECTED: single bounded downward-aim clutch attempt.")
         inp.release_all()
         try:
             if not self._guard():
                 return
             inp.mouse_move_relative(0, max(0, self.cfg.pitch_down_counts))
-            deadline = time.perf_counter() + max(150, self.cfg.clutch_duration_ms) / 1000.0
-            clicks = 0
-            while time.perf_counter() < deadline and clicks < 12 and self._guard():
+            # A single bounded interaction is safer than a repeated click loop.
+            # OCR cannot prove that the target is valid or that the block was placed.
+            if self._guard():
                 inp.right_click()
-                clicks += 1
-                self.stop_event.wait(0.055)
+                self.stop_event.wait(min(0.20, self.cfg.clutch_duration_ms / 1000.0))
         except Exception as exc:
             self._status(f"Clutch input failed: {exc}")
         finally:
