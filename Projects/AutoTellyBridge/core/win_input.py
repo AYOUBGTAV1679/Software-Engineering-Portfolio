@@ -12,6 +12,8 @@ RIGHTDOWN = 0x0008
 RIGHTUP = 0x0010
 VK_W = 0x57
 VK_CTRL = 0x11
+VK_SPACE = 0x20
+VK_S = 0x53
 ULONG_PTR = wintypes.WPARAM
 
 
@@ -62,7 +64,7 @@ def right_click():
 
 
 def release_all():
-    for vk in (VK_W, VK_CTRL):
+    for vk in (VK_W, VK_CTRL, VK_SPACE, VK_S):
         try:
             key_up(vk)
         except Exception:
