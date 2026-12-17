@@ -92,5 +92,42 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         self.assertEqual(result["state"],"complete")
         self.assertEqual(result["confirmed_blocks"],4)
 
+    def test_unreadable_or_air_target_resets_placement_stability(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=2)
+        seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
+        support = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        seq.observe_support(support); seq.observe_support(support); seq.use_sent()
+        placed = {"x":1,"y":64,"z":0,"block_id":"minecraft:stone"}
+        first = seq.observe_placed_block(placed)
+        self.assertFalse(first["confirmed"])
+        missing = seq.observe_placed_block({"x":1,"y":64,"z":0,"block_id":"minecraft:air"})
+        self.assertFalse(missing["confirmed"])
+        self.assertEqual(missing["stable_samples"], 0)
+        again = seq.observe_placed_block(placed)
+        self.assertFalse(again["confirmed"])
+        final = seq.observe_placed_block(placed)
+        self.assertTrue(final["confirmed"])
+
+    def test_wrong_block_id_never_confirms_expected_material(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=1)
+        seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
+        support = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        seq.observe_support(support); seq.use_sent()
+        result = seq.observe_placed_block({"x":1,"y":64,"z":0,"block_id":"minecraft:dirt"})
+        self.assertFalse(result["confirmed"])
+        self.assertEqual(result["status"], "placement_not_confirmed")
+        self.assertEqual(seq.confirmed_blocks if hasattr(seq, "confirmed_blocks") else seq.index, 0)
+
+    def test_changed_target_signature_restarts_consecutive_sample_count(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=2)
+        seq.arm((0,64,0), "east", "flat4")
+        support = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        seq.observe_support(support); seq.observe_support(support); seq.use_sent()
+        first = seq.observe_placed_block({"x":1,"y":64,"z":0,"block_id":"minecraft:stone"})
+        changed = seq.observe_placed_block({"x":1,"y":64,"z":0,"block_id":"minecraft:oak_planks"})
+        self.assertFalse(first["confirmed"])
+        self.assertFalse(changed["confirmed"])
+        self.assertEqual(changed["stable_samples"], 1)
+
 if __name__ == "__main__":
     unittest.main()
