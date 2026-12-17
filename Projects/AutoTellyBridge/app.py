@@ -8,12 +8,13 @@ import json
 import os
 import tkinter as tk
 import threading
+import time
 from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, right_click, user32
-from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
+from core.vision import analyze_game_view, capture_game_frame, read_f3_coordinates, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
 from core.world_state import WorldStateTracker
