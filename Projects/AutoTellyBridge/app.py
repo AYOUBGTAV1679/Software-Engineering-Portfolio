@@ -43,6 +43,7 @@ class App:
         self.guided_session = None
         self.edge_tracker = EdgeMotionTracker()
         self.edge_monitor_running = False
+        self.track_f3_position = tk.BooleanVar(value=False)
         self._build_ui()
         self._poll_hotkeys()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -151,7 +152,9 @@ class App:
         ttk.Button(edge_buttons, text="Stop tracking", command=self.stop_edge_monitor).pack(side="left", fill="x", expand=True, padx=(3, 0))
         self.vision_status = tk.StringVar(value="Vision: not analyzed — experimental screen-space tracker")
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
-        ttk.Label(misc, text="Tracks edge candidates across frames and estimates screen-space offset and optical-flow motion. Cannot infer exact 3-D position; camera turns may resemble falling.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(8, 0))
+        ttk.Checkbutton(misc, text="Read player XYZ from F3 overlay (optional Tesseract OCR)", variable=self.track_f3_position).pack(anchor="w", pady=(6, 0))
+        ttk.Label(misc, text="Enable F3 in Minecraft. XYZ tracking estimates vertical speed from successive readings. Install Tesseract OCR and Python pytesseract for this option.", style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Label(misc, text="Edge position remains screen-space only; exact block-to-player distance and 3-D edge coordinates are not inferred.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(6, 0))
         ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
@@ -274,7 +277,14 @@ class App:
             return
         def worker():
             try:
-                result = self.edge_tracker.update(capture_game_frame())
+                frame = capture_game_frame()
+                result = self.edge_tracker.update(frame)
+                player_text = ""
+                if self.track_f3_position.get():
+                    player = self.edge_tracker.update_player_position(frame)
+                    player_text = (f" | XYZ {player['player_xyz']} | "
+                                   f"Y speed {player['vertical_velocity_blocks_per_second']} blocks/s | "
+                                   f"falling={player['falling_by_y_motion']}")
                 offset = result.get("edge_offset_from_screen_center")
                 if result.get("center"):
                     message = (f"EDGE: {result['state']} | {result['score']:.0%} | "
@@ -284,6 +294,9 @@ class App:
                     message = f"EDGE: {result['state']} | no candidate | flowY {result['median_vertical_flow']:.1f}"
                 if result["possible_fall_or_camera_motion"]:
                     message += " | WARNING: possible fall OR camera movement"
+                message += player_text
+                if self.track_f3_position.get() and "falling=True" in player_text:
+                    message += " | F3 FALL WARNING"
             except Exception as exc:
                 message = f"Vision: {exc}"
             try:
