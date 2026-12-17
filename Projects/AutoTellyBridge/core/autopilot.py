@@ -183,7 +183,9 @@ class ExternalTellyPilot:
             self.stop_event.wait(min(0.015, max(0.0, end - time.perf_counter())))
         return self._guard()
 
-\n\n    def _wait_for_landing(self):
+
+
+    def _wait_for_landing(self):
         """Require an observed descent followed by a sustained stable-Y trend.
 
         OCR observations remain heuristic. This gate prevents another bridge
@@ -223,7 +225,8 @@ class ExternalTellyPilot:
             self.stop_event.set()
             self._status("Landing trend not confirmed before timeout; stopped without starting another cycle.")
         return False
-\n    def _emergency_clutch(self):
+
+    def _emergency_clutch(self):
         if self._clutch_used or self.stop_event.is_set():
             self.stop_event.set()
             return
