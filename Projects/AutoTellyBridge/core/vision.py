@@ -50,8 +50,9 @@ def analyze_frame(frame):
 
 class EdgeMotionTracker:
     """Tracks candidate persistence and optical flow in screen coordinates."""
-    def __init__(self,history=6,near_pixels=95):
+    def __init__(self,history=6,near_pixels=95,max_track_jump_px=140):
         self.history=deque(maxlen=max(2,history)); self.near_pixels=float(near_pixels)
+        self.max_track_jump_px=float(max_track_jump_px)
         self.previous_gray=None
         self.previous_player_y=None
         self.previous_player_time=None
@@ -84,10 +85,25 @@ class EdgeMotionTracker:
             flow_y=float(np.median(fy))
             motion=float(np.percentile(np.sqrt(fx*fx+fy*fy),75))
         self.previous_gray=gray
-        self.history.append(result["center"] if result["detected"] else None)
-        valid=[p for p in self.history if p is not None]
-        stable=len(self.history)>=3 and all(p is not None for p in list(self.history)[-3:])
-        center=result["center"]
+        center=result["center"] if result["detected"] else None
+        previous_center=next((p for p in reversed(self.history) if p is not None),None)
+        track_jump=None
+        tracking_reacquired=False
+        if center is not None and previous_center is not None:
+            track_jump=math.hypot(center[0]-previous_center[0],center[1]-previous_center[1])
+            if track_jump > self.max_track_jump_px:
+                # A different edge has become the strongest candidate. Do not
+                # combine it with the previous edge's persistence history.
+                self.history.clear()
+                tracking_reacquired=True
+        self.history.append(center)
+        history=list(self.history)
+        valid=[p for p in history if p is not None]
+        recent=history[-3:]
+        stable=(len(recent)==3 and all(p is not None for p in recent)
+                and all(math.hypot(recent[i][0]-recent[i-1][0],
+                                   recent[i][1]-recent[i-1][1]) <= self.max_track_jump_px
+                        for i in range(1,3)))
         offset=(center[0]-w//2,center[1]-h//2) if center else None
         near=bool(center and center[1]>=h-self.near_pixels)
         # This is intentionally only a warning: camera pitch/turn can mimic falling.
@@ -99,6 +115,9 @@ class EdgeMotionTracker:
             "edge_offset_from_screen_center":offset,"edge_near_screen_bottom":near,
             "median_vertical_flow":round(flow_y,2),"motion_magnitude_p75":round(motion,2),
             "possible_fall_or_camera_motion":motion_warning,
+            "edge_track_jump_pixels":round(track_jump,1) if track_jump is not None else None,
+            "edge_tracking_reacquired":tracking_reacquired,
+            "edge_track_max_jump_pixels":self.max_track_jump_px,
             "warning":"Screen-space heuristic only; not a 3-D player tracker or confirmed fall detector."})
         return result
 
