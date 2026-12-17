@@ -264,16 +264,19 @@ class App:
             return
         if self.speed_guided_running:
             return
+        direction = self.speed_direction.get()
+        pattern = self.speed_pattern.get()
+        expected_block_id = self.expected_block_id.get().strip() or None
+        hwnd = self.connected_hwnd
         self.speed_guided_status.set("Reading starting ledge from F3…")
         def worker():
             try:
-                frame = capture_game_frame(self.connected_hwnd)
+                frame = capture_game_frame(hwnd)
                 world, _ = read_targeted_block(frame)
                 t = world["target"]
                 ledge = (int(t["x"]), int(t["y"]), int(t["z"]))
                 snap = self.speed_sequence.arm(
-                    ledge, self.speed_direction.get(), self.speed_pattern.get(),
-                    self.expected_block_id.get().strip() or None)
+                    ledge, direction, pattern, expected_block_id)
                 self.speed_guided_running = True
                 message = (f"Armed at {ledge}. Step 1/{snap['pattern_blocks']}: "
                            f"aim at support {snap['expected_anchor']} face {snap['expected_face']}. "
