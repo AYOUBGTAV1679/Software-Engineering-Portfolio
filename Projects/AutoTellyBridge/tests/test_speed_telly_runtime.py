@@ -41,6 +41,24 @@ class SpeedTellyRuntimeTests(unittest.TestCase):
         finally:
             runtime.stop()
 
+    def test_adapter_disconnect_stops_runtime_and_engine(self):
+        runtime = SpeedTellyRuntime("1.8.9")
+        host, port = runtime.start()
+        with socket.create_connection((host, port), timeout=2) as sock:
+            stream = sock.makefile("rwb")
+            stream.write((json.dumps({"token": runtime.transport.auth_token}) + "\\n").encode())
+            stream.flush()
+            self.assertTrue(json.loads(stream.readline())["authenticated"])
+        # The authenticated producer closing its socket invalidates the live
+        # game state; the runtime must not keep stale movement frames alive.
+        import time
+        deadline = time.time() + 1.0
+        while runtime.running and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(runtime.running)
+        self.assertFalse(runtime.engine.active)
+        runtime.stop()
+
     def test_stop_disables_runtime_and_engine(self):
         runtime = SpeedTellyRuntime("1.8.9")
         runtime.start()
