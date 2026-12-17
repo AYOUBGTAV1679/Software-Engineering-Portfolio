@@ -14,7 +14,7 @@ from pathlib import Path
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
 from core.vision import analyze_game_view, VisionUnavailable
-from core.planner import GuidedBridgeSession
+from core.planner import GuidedBridgeSession, estimate_telly_plan
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -156,8 +156,9 @@ class App:
             per_turn = max(1, min(8, int(self.blocks_per_turn.get())))
             fall = max(.5, min(5.0, float(self.fall_blocks.get())))
             segment = max(2, min(10, int(self.segment_length.get())))
-            cycles = (distance + segment - 1) // segment
-            total = cycles * per_turn
+            estimate = estimate_telly_plan(distance, segment, per_turn)
+            cycles = estimate["cycles"]
+            total = estimate["blocks"]
             self.plan_status.set(
                 f"Estimate: {cycles} Telly cycles · {total} placed blocks "
                 f"({per_turn} per turn; {segment} horizontal blocks/cycle) · fall window {fall:g} blocks. "
