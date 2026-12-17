@@ -76,7 +76,10 @@ class ExternalTellyPilot:
         try:
             frame = capture_game_frame(self.cfg.hwnd)
             pos = read_f3_coordinates(frame)
-        except (VisionUnavailable, OSError, ValueError):
+        except Exception as exc:
+            # Never continue moving without a functioning fall monitor.
+            self.stop_event.set()
+            self._status(f"F3 OCR lost; stopping automation: {exc}")
             return False
         now = time.perf_counter()
         if self._previous_y is not None and self._previous_t is not None:
