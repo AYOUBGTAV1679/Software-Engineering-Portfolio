@@ -100,6 +100,8 @@ class SpeedTellyPlacementSequence:
         self.state = "idle"
         self._signature = None
         self._samples = 0
+        self._support_signature = None
+        self._support_samples = 0
 
     def reset(self):
         self.plan = []
@@ -108,6 +110,8 @@ class SpeedTellyPlacementSequence:
         self.state = "idle"
         self._signature = None
         self._samples = 0
+        self._support_signature = None
+        self._support_samples = 0
 
     def arm(self, ledge: Vec3i, outward: str, pattern: str = "flat4",
             expected_block_id: str | None = None, rise: int = 1) -> dict:
@@ -117,6 +121,8 @@ class SpeedTellyPlacementSequence:
         self.state = "awaiting_support_aim"
         self._signature = None
         self._samples = 0
+        self._support_signature = None
+        self._support_samples = 0
         return self.snapshot()
 
     @property
@@ -145,9 +151,21 @@ class SpeedTellyPlacementSequence:
             hit_face = str(target.get("face") or "").lower()
         except (KeyError, TypeError, ValueError):
             anchor, hit_face = None, ""
-        ready = anchor == face.anchor and hit_face == face.face
+        signature = (anchor, hit_face)
+        matches = anchor == face.anchor and hit_face == face.face
+        if matches and signature == self._support_signature:
+            self._support_samples += 1
+        elif matches:
+            self._support_signature = signature
+            self._support_samples = 1
+        else:
+            self._support_signature = None
+            self._support_samples = 0
+        ready = self._support_samples >= self.stable_samples
         self.state = "ready_to_place" if ready else "awaiting_support_aim"
         return {**self.snapshot(), "ready_to_place": ready,
+                "support_samples": self._support_samples,
+                "required_samples": self.stable_samples,
                 "observed_anchor": anchor, "observed_face": hit_face}
 
     def use_sent(self) -> dict:
@@ -156,6 +174,8 @@ class SpeedTellyPlacementSequence:
         self.state = "awaiting_placement_confirmation"
         self._signature = None
         self._samples = 0
+        self._support_signature = None
+        self._support_samples = 0
         return self.snapshot()
 
     def observe_placed_block(self, target: dict) -> dict:
