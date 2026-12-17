@@ -28,7 +28,7 @@ class PilotConfig:
     fall_samples: int = 2
     clutch_duration_ms: int = 700
     landing_timeout_ms: int = 2600
-    landing_stable_samples: int = 4
+    landing_stable_samples: int = 5
     landing_velocity_limit: float = 0.65
     landing_position_tolerance: float = 0.08
 
@@ -161,7 +161,7 @@ class ExternalTellyPilot:
         self._previous_t = None
         self._last_velocity = None
         self._fall_samples = 0
-        stable_y = []
+        stable_samples = []
         required_stable = max(3, self.cfg.landing_stable_samples)
         deadline = time.perf_counter() + max(0.8, self.cfg.landing_timeout_ms / 1000.0)
         next_sample = 0.0
@@ -180,15 +180,20 @@ class ExternalTellyPilot:
                 if (self._saw_descent and velocity is not None
                         and abs(velocity) <= abs(self.cfg.landing_velocity_limit)
                         and self._previous_y is not None):
-                    stable_y.append(self._previous_y)
-                    if len(stable_y) > required_stable:
-                        stable_y.pop(0)
-                    if (len(stable_y) >= required_stable
-                            and max(stable_y) - min(stable_y) <= abs(self.cfg.landing_position_tolerance)):
+                    stable_samples.append((now, self._previous_y))
+                    if len(stable_samples) > required_stable:
+                        stable_samples.pop(0)
+                    stable_duration = (stable_samples[-1][0] - stable_samples[0][0]
+                                       if len(stable_samples) >= required_stable else 0.0)
+                    stable_positions = [sample[1] for sample in stable_samples]
+                    if (len(stable_samples) >= required_stable
+                            and stable_duration >= 0.45
+                            and max(stable_positions) - min(stable_positions)
+                            <= abs(self.cfg.landing_position_tolerance)):
                         self._set_phase("landed", "Stable descent-to-position trend detected; next cycle may begin.")
                         return True
                 else:
-                    stable_y.clear()
+                    stable_samples.clear()
             self.stop_event.wait(0.02)
         if not self.stop_event.is_set():
             if self._saw_descent and (self._last_velocity is None or self._last_velocity < -1.0):
