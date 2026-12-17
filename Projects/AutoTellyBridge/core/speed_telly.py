@@ -151,9 +151,11 @@ class SpeedTellyPlacementSequence:
             hit_face = str(target.get("face") or "").lower()
         except (KeyError, TypeError, ValueError):
             anchor, hit_face = None, ""
-        signature = (anchor, hit_face)
+        block_id = str(target.get("block_id") or "").lower()
+        solid_support = bool(block_id and block_id not in AIR_IDS)
+        signature = (anchor, hit_face, block_id)
         face_matches = hit_face == face.face or (not hit_face and bool(manual_face_confirmed))
-        matches = anchor == face.anchor and face_matches
+        matches = anchor == face.anchor and face_matches and solid_support
         if matches and signature == self._support_signature:
             self._support_samples += 1
         elif matches:
@@ -168,7 +170,8 @@ class SpeedTellyPlacementSequence:
                 "support_samples": self._support_samples,
                 "required_samples": self.stable_samples,
                 "manual_face_confirmation_used": bool(not hit_face and manual_face_confirmed),
-                "observed_anchor": anchor, "observed_face": hit_face}
+                "observed_anchor": anchor, "observed_face": hit_face,
+                "observed_block_id": block_id or None}
 
     def use_sent(self) -> dict:
         if self.state != "ready_to_place":
