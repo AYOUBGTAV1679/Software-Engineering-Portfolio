@@ -94,15 +94,18 @@ class ExternalTellyPilot:
         self._status(message)
 
     def _guard(self):
+        """Fail closed and release held inputs as soon as the game is unavailable."""
         if self.stop_event.is_set():
             return False
         if not inp.user32.IsWindow(self.cfg.hwnd) or not inp.user32.IsWindowVisible(self.cfg.hwnd):
             self.stop_event.set()
-            self._status("STOPPED: Minecraft window disappeared.")
+            inp.release_all()
+            self._status("STOPPED: Minecraft window disappeared; held inputs released.")
             return False
         if inp.user32.GetForegroundWindow() != self.cfg.hwnd:
             self.stop_event.set()
-            self._status("EMERGENCY STOP: Minecraft lost focus.")
+            inp.release_all()
+            self._status("EMERGENCY STOP: Minecraft lost focus; held inputs released.")
             return False
         return True
 
