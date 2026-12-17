@@ -26,17 +26,18 @@ def test_f3_monitor_loss_stops_instead_of_continuing(monkeypatch):
 
 def test_landing_guard_requires_descent_then_stable_samples(monkeypatch):
     pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_stable_samples=5))
-    samples = iter([
-        (-2.0, 70.0), (-1.4, 69.7), (-0.2, 69.5),
-        (0.1, 69.5), (-0.1, 69.5), (0.0, 69.5), (0.05, 69.5),
-    ])
     monkeypatch.setattr(pilot, "_guard", lambda: True)
-    def sample():
-        pilot._last_velocity, pilot._previous_y = next(samples)
-        return False
-    monkeypatch.setattr(pilot, "_sample_fall", sample)
-    monkeypatch.setattr("core.autopilot.time.sleep", lambda _seconds: None)
+    readings = iter([70.0, 69.0, 68.0, 67.0, 67.0, 67.0, 67.0, 67.0, 67.0])
+    monkeypatch.setattr("core.autopilot.capture_game_frame", lambda hwnd: object())
+    monkeypatch.setattr("core.autopilot.read_f3_coordinates",
+                        lambda frame: {"y": next(readings)})
+    clock = [0.0]
+    def tick():
+        clock[0] += 0.06
+        return clock[0]
+    monkeypatch.setattr("core.autopilot.time.perf_counter", tick)
     monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+
     assert pilot._wait_for_landing() is True
     assert pilot.phase == "landed"
 
@@ -44,85 +45,49 @@ def test_landing_guard_requires_descent_then_stable_samples(monkeypatch):
 def test_landing_guard_does_not_accept_stationary_apex(monkeypatch):
     pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_timeout_ms=800))
     monkeypatch.setattr(pilot, "_guard", lambda: True)
-    def sample():
-        pilot._last_velocity = 0.0
-        return False
-    monkeypatch.setattr(pilot, "_sample_fall", sample)
-    monkeypatch.setattr("core.autopilot.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+    monkeypatch.setattr("core.autopilot.capture_game_frame", lambda hwnd: object())
+    monkeypatch.setattr("core.autopilot.read_f3_coordinates",
+                        lambda frame: {"y": 70.0})
     clock = [0.0]
-    def advance_clock():
+    def tick():
         clock[0] += 0.14
         return clock[0]
-    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    monkeypatch.setattr("core.autopilot.time.perf_counter", tick)
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+
     assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
 
 
-
-def test_emergency_clutch_is_bounded_and_releases_all_inputs(monkeypatch):
-    from core import autopilot
-
-    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, clutch_duration_ms=200))
-    monkeypatch.setattr(pilot, "_guard", lambda: True)
-    clicks = []
-    releases = []
-    monkeypatch.setattr(autopilot.inp, "release_all", lambda: releases.append(True))
-    monkeypatch.setattr(autopilot.inp, "mouse_move_relative", lambda *_args: None)
-    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
-    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
-    clock = [0.0]
-
-    def advance_clock():
-        clock[0] += 0.05
-        return clock[0]
-
-    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
-    pilot._emergency_clutch()
-
-    assert 1 <= len(clicks) <= 12
-    assert pilot._clutch_used is True
-    assert pilot.stop_event.is_set()
-    assert len(releases) == 2
-
-
-def test_emergency_clutch_cannot_be_repeated(monkeypatch):
-    from core import autopilot
-
+def test_landing_guard_stops_when_ocr_is_unavailable(monkeypatch):
     pilot = ExternalTellyPilot(PilotConfig(hwnd=1))
-    pilot._clutch_used = True
-    clicks = []
-    monkeypatch.setattr(autopilot.inp, "right_click", lambda: clicks.append(True))
+    monkeypatch.setattr(pilot, "_guard", lambda: True)
+    monkeypatch.setattr("core.autopilot.capture_game_frame", lambda hwnd: object())
+    def fail(_frame):
+        raise RuntimeError("OCR unavailable")
+    monkeypatch.setattr("core.autopilot.read_f3_coordinates", fail)
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
 
-    pilot._emergency_clutch()
-
-    assert clicks == []
+    assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
-
 
 
 def test_landing_guard_rejects_slow_vertical_drift(monkeypatch):
-    pilot = ExternalTellyPilot(PilotConfig(
-        hwnd=1, landing_stable_samples=4, landing_timeout_ms=800,
-        landing_position_tolerance=0.08))
-    count = [0]
-    y = [70.0]
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_stable_samples=4,
+                                           landing_timeout_ms=800,
+                                           landing_position_tolerance=0.08))
     monkeypatch.setattr(pilot, "_guard", lambda: True)
-
-    def sample():
-        count[0] += 1
-        pilot._last_velocity = -2.0 if count[0] == 1 else (-1.4 if count[0] == 2 else -0.3)
-        y[0] -= 0.04
-        pilot._previous_y = y[0]
-        return False
-
-    monkeypatch.setattr(pilot, "_sample_fall", sample)
-    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+    readings = iter([70.0, 69.0, 68.0, 67.0, 66.96, 66.92, 66.88, 66.84])
+    monkeypatch.setattr("core.autopilot.capture_game_frame", lambda hwnd: object())
+    monkeypatch.setattr("core.autopilot.read_f3_coordinates",
+                        lambda frame: {"y": next(readings)})
     clock = [0.0]
-    def advance_clock():
-        clock[0] += 0.01
+    def tick():
+        clock[0] += 0.06
         return clock[0]
-    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    monkeypatch.setattr("core.autopilot.time.perf_counter", tick)
+    monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
+
     assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
 
@@ -135,20 +100,18 @@ def test_landing_guard_uses_fresh_local_monitor_state(monkeypatch):
     pilot._fall_samples = 3
     monkeypatch.setattr(pilot, "_guard", lambda: not pilot.stop_event.is_set())
     observed = []
-
     def read(_frame):
         observed.append((pilot._previous_y, pilot._previous_t,
                          pilot._last_velocity, pilot._fall_samples))
         pilot.stop_event.set()
         return {"y": 64.0}
-
     monkeypatch.setattr("core.autopilot.capture_game_frame", lambda hwnd: object())
     monkeypatch.setattr("core.autopilot.read_f3_coordinates", read)
     clock = [0.0]
-    def advance_clock():
+    def tick():
         clock[0] += 0.13
         return clock[0]
-    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
+    monkeypatch.setattr("core.autopilot.time.perf_counter", tick)
 
     assert pilot._wait_for_landing() is False
     assert observed == [(64.0, 12.0, -9.0, 3)]
@@ -184,7 +147,7 @@ def test_emergency_clutch_cannot_be_repeated(monkeypatch):
 
     pilot._emergency_clutch()
 
-    assert clicks == []
+    assert clicks == [] 
     assert pilot.stop_event.is_set()
 
 
