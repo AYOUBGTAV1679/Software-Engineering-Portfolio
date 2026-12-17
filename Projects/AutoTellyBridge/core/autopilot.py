@@ -32,6 +32,42 @@ class PilotConfig:
     landing_velocity_limit: float = 0.65
     landing_position_tolerance: float = 0.08
 
+    def __post_init__(self):
+        """Reject unsafe or nonsensical timing/input values before any key is sent."""
+        integer_ranges = {
+            "hwnd": (1, 2**63 - 1),
+            "cycles": (1, 20),
+            "jump_ms": (100, 600),
+            "turn_180_counts": (100, 3000),
+            "pitch_down_counts": (0, 500),
+            "blocks_per_burst": (1, 12),
+            "place_interval_ms": (30, 250),
+            "fall_samples": (2, 12),
+            "clutch_duration_ms": (150, 5000),
+            "landing_timeout_ms": (800, 10000),
+            "landing_stable_samples": (3, 12),
+        }
+        for name, (minimum, maximum) in integer_ranges.items():
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer")
+            if not minimum <= value <= maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+        if not isinstance(self.sprint, bool):
+            raise ValueError("sprint must be a boolean")
+        import math
+        positive_floats = {
+            "fall_velocity_threshold": (0.1, 100.0),
+            "landing_velocity_limit": (0.01, 5.0),
+            "landing_position_tolerance": (0.001, 0.5),
+        }
+        for name, (minimum, maximum) in positive_floats.items():
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{name} must be a finite number")
+            if not math.isfinite(value) or not minimum <= value <= maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+
 
 class ExternalTellyPilot:
     """Runs bounded jump/turn/aim/place/return phases and verifies a stable landing trend."""
