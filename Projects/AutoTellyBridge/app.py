@@ -16,6 +16,8 @@ from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
 from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
+from core.world_state import WorldStateTracker
+from core.targeting import read_targeted_block
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -43,6 +45,7 @@ class App:
         self.engine = BridgeEngine(self.on_status)
         self.guided_session = None
         self.edge_tracker = EdgeMotionTracker()
+        self.world_state_tracker = WorldStateTracker(fall_speed_threshold=3.0, required_samples=2)
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
         self.distance_point_a = tk.DoubleVar(value=2.0)
         self.distance_point_b = tk.DoubleVar(value=6.0)
@@ -317,10 +320,19 @@ class App:
                 result = self.edge_tracker.update(frame)
                 player_text = ""
                 if use_f3:
-                    player = self.edge_tracker.update_player_position(frame)
-                    player_text = (f" | XYZ {player['player_xyz']} | "
-                                   f"Y speed {player['vertical_velocity_blocks_per_second']} blocks/s | "
-                                   f"falling={player['falling_by_y_motion']}")
+                    world, _debug_text = read_targeted_block(frame)
+                    fall = self.world_state_tracker.update(world['player'])
+                    target = world['target']
+                    dist = world['distance']
+                    player_text = (f" | Player XYZ {world['player']} | "
+                                   f"Target {target['x']},{target['y']},{target['z']} "
+                                   f"{target.get('block_id') or ''} | "
+                                   f"distance {dist['distance_3d_blocks']:.2f} blocks "
+                                   f"(horizontal {dist['horizontal_blocks']:.2f}) | "
+                                   f"Y speed {fall['vertical_velocity_blocks_per_second']} blocks/s | "
+                                   f"falling={fall['falling']}")
+                else:
+                    self.world_state_tracker.reset()
                 offset = result.get("edge_offset_from_screen_center")
                 if result.get("center"):
                     message = (f"EDGE: {result['state']} | {result['score']:.0%} | "
