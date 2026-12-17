@@ -54,3 +54,35 @@ def test_camera_comfort_profiles_are_deterministic_and_ordered():
 def test_camera_comfort_profile_rejects_unknown_names():
     with pytest.raises(ValueError):
         comfort_profile("stealth")
+
+
+from core.camera_motion import camera_progress
+
+
+@pytest.mark.parametrize("curve", ["smooth", "turn", "pitch"])
+def test_camera_curves_are_monotonic_with_exact_endpoints(curve):
+    values = [camera_progress(i / 100, curve=curve, bias=0.08) for i in range(101)]
+    assert values[0] == 0.0
+    assert values[-1] == 1.0
+    assert values == sorted(values)
+
+
+def test_turn_and_pitch_curves_are_deterministic_and_distinct():
+    turn = [camera_progress(i / 20, "turn", -0.06) for i in range(21)]
+    pitch = [camera_progress(i / 20, "pitch", 0.04) for i in range(21)]
+    assert turn != pitch
+    assert turn == [camera_progress(i / 20, "turn", -0.06) for i in range(21)]
+
+
+def test_camera_progress_rejects_invalid_bias_and_curve():
+    with pytest.raises(ValueError):
+        camera_progress(0.5, "turn", 0.2)
+    with pytest.raises(ValueError):
+        camera_progress(0.5, "unknown", 0.0)
+
+
+def test_relative_steps_preserve_total_for_turn_and_pitch_curves():
+    for curve, bias in [("turn", -0.06), ("pitch", 0.04)]:
+        result = list(relative_steps(800, 110, 24, curve, bias))
+        assert sum(x for x, _ in result) == 800
+        assert sum(y for _, y in result) == 110
