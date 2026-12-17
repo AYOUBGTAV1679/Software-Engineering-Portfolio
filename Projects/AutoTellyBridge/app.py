@@ -93,7 +93,8 @@ class App:
         self.cps = tk.DoubleVar(value=round(1 / max(.05, self.interval.get()), 1))
         self.fall_blocks = tk.DoubleVar(value=self.values.get("fall_distance", 2.0))
         self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 3))
-        self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))\n        self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
+        self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
+        self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
         self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
 
         ttk.Label(auto, text="Auto clicker [bind: none]").pack(anchor="w", pady=(2, 5))
@@ -117,7 +118,9 @@ class App:
         ttk.Label(utility, text="TELLY BRIDGE PLAN", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(utility, text="Bridge length (horizontal blocks)").pack(anchor="w", pady=(10, 0))
         ttk.Spinbox(utility, textvariable=self.bridge_distance, from_=1, to=256, width=9, command=self.update_plan).pack(anchor="w")
-        ttk.Label(utility, text="Horizontal progress per Telly cycle (blocks)").pack(anchor="w", pady=(8, 0))\n        ttk.Spinbox(utility, textvariable=self.segment_length, from_=2, to=10, width=9, command=self.update_plan).pack(anchor="w")\n        ttk.Label(utility, text="Blocks placed per turn (typical starting value: 3)").pack(anchor="w", pady=(8, 0))
+        ttk.Label(utility, text="Horizontal progress per Telly cycle (blocks)").pack(anchor="w", pady=(8, 0))
+        ttk.Spinbox(utility, textvariable=self.segment_length, from_=2, to=10, width=9, command=self.update_plan).pack(anchor="w")
+        ttk.Label(utility, text="Blocks placed per turn (typical starting value: 3)").pack(anchor="w", pady=(8, 0))
         ttk.Spinbox(utility, textvariable=self.blocks_per_turn, from_=1, to=8, width=9, command=self.update_plan).pack(anchor="w")
         ttk.Label(utility, text="Fall / air window (blocks; planning only)").pack(anchor="w", pady=(8, 0))
         ttk.Spinbox(utility, textvariable=self.fall_blocks, from_=.5, to=5.0, increment=.25, width=9, command=self.update_plan).pack(anchor="w")
@@ -152,7 +155,8 @@ class App:
             distance = max(1, min(256, int(self.bridge_distance.get())))
             per_turn = max(1, min(8, int(self.blocks_per_turn.get())))
             fall = max(.5, min(5.0, float(self.fall_blocks.get())))
-            segment = max(2, min(10, int(self.segment_length.get())))\n            cycles = (distance + segment - 1) // segment
+            segment = max(2, min(10, int(self.segment_length.get())))
+            cycles = (distance + segment - 1) // segment
             total = cycles * per_turn
             self.plan_status.set(
                 f"Estimate: {cycles} Telly cycles · {total} placed blocks "
@@ -178,7 +182,8 @@ class App:
                     "sprint": cfg.sprint, "camera_sweep": cfg.camera_sweep,
                     "fall_distance": float(self.fall_blocks.get()),
                     "blocks_per_turn": int(self.blocks_per_turn.get()),
-                    "bridge_distance": int(self.bridge_distance.get()),\n                    "segment_length": int(self.segment_length.get())}
+                    "bridge_distance": int(self.bridge_distance.get()),
+                    "segment_length": int(self.segment_length.get())}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
