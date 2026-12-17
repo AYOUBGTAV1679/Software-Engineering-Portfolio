@@ -318,49 +318,60 @@ class App:
         if not self.speed_guided_running:
             messagebox.showwarning("Speed Telly", "Start a guided sequence first.")
             return
-        if self.speed_sequence.state != "ready_to_place":
-            messagebox.showwarning("Speed Telly", "The expected support face is not currently confirmed.")
+        if self.speed_sequence.state == "ready_to_place":
+            try:
+                step = self.speed_sequence.snapshot()
+                self.speed_sequence.use_sent()
+                self.speed_guided_status.set(
+                    f"Placement step authorized for {step['expected_destination']}. "
+                    "Now right-click ONCE in Minecraft, aim directly at the new block, "
+                    "then press CONFIRM PLACED BLOCK again to verify.")
+            except Exception as exc:
+                messagebox.showwarning("Speed Telly", str(exc))
             return
-        try:
-            self.speed_sequence.use_sent()
-        except Exception as exc:
-            messagebox.showwarning("Speed Telly", str(exc))
+        if self.speed_sequence.state != "awaiting_placement_confirmation":
+            messagebox.showwarning("Speed Telly", "Wait until the expected support face is confirmed.")
             return
-        self.speed_guided_status.set("Now place ONE block manually, then aim at that new block for verification…")
+        if self.speed_guided_busy:
+            return
+        self.speed_guided_busy = True
+        self.speed_guided_status.set("Checking the new block's F3 coordinate and block ID…")
         def worker():
             try:
                 import time
-                last = None
                 result = None
-                for _ in range(8):
+                for sample in range(2):
                     if not self.speed_guided_running:
                         return
                     frame = capture_game_frame(self.connected_hwnd)
                     world, _ = read_targeted_block(frame)
                     result = self.speed_sequence.observe_placed_block(world["target"])
-                    if result.get("confirmed"):
-                        break
-                    time.sleep(.22)
+                    if sample == 0 and not result.get("confirmed"):
+                        time.sleep(.35)
                 if result and result.get("confirmed"):
                     snap = self.speed_sequence.snapshot()
                     if snap["state"] == "complete":
-                        msg = f"Pattern COMPLETE: {snap['confirmed_blocks']} blocks confirmed by stable F3 target readings."
+                        msg = (f"PATTERN COMPLETE: {snap['confirmed_blocks']} blocks confirmed "
+                               "by stable F3 target readings.")
                     else:
                         msg = (f"Block confirmed at {result['observed_xyz']}. Next: aim at "
                                f"{snap['expected_anchor']} face {snap['expected_face']} "
                                f"({snap['confirmed_blocks']}/{snap['pattern_blocks']}).")
                 else:
-                    self.speed_sequence.state = "awaiting_placement_confirmation"
-                    msg = ("Not confirmed. Aim directly at the newly placed block at the expected "
-                           f"coordinate {self.speed_sequence.current.destination}; then press CONFIRM again.")
+                    msg = ("Not confirmed. Keep the crosshair directly on the new block at "
+                           f"{self.speed_sequence.current.destination} and press CONFIRM again.")
             except Exception as exc:
                 msg = f"Placement verification unavailable: {exc}"
+            def finish():
+                self.speed_guided_busy = False
+                if self.speed_guided_running:
+                    self.speed_guided_status.set(msg)
+                    if self.speed_sequence.state == "complete":
+                        self.stop_guided_speed_telly()
+                    elif self.speed_sequence.state == "awaiting_support_aim":
+                        self.root.after(350, self._guided_speed_telly_tick)
             try:
-                self.root.after(0, lambda: self.speed_guided_status.set(msg))
-                if self.speed_guided_running and self.speed_sequence.state == "complete":
-                    self.root.after(0, self.stop_guided_speed_telly)
-                elif self.speed_guided_running and self.speed_sequence.state == "awaiting_support_aim":
-                    self.root.after(350, self._guided_speed_telly_tick)
+                self.root.after(0, finish)
             except tk.TclError:
                 pass
         threading.Thread(target=worker, daemon=True, name="SpeedTellyPlacementCheck").start()
