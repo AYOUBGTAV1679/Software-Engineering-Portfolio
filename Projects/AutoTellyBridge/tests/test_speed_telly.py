@@ -33,19 +33,27 @@ class SpeedTellyGeometryTests(unittest.TestCase):
     def test_state_machine_requires_correct_support_face(self):
         seq = SpeedTellyPlacementSequence(stable_samples=2)
         seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
-        wrong = seq.observe_support({"x":0,"y":64,"z":0,"face":"up"})
+        wrong = seq.observe_support({"x":0,"y":64,"z":0,"face":"up","block_id":"minecraft:stone"})
         self.assertFalse(wrong["ready_to_place"])
-        first = seq.observe_support({"x":0,"y":64,"z":0,"face":"east"})
+        first = seq.observe_support({"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"})
         self.assertFalse(first["ready_to_place"])
-        good = seq.observe_support({"x":0,"y":64,"z":0,"face":"east"})
+        good = seq.observe_support({"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"})
         self.assertTrue(good["ready_to_place"])
         seq.use_sent()
         with self.assertRaises(RuntimeError): seq.use_sent()
 
+    def test_air_or_unreadable_support_never_authorizes_placement(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=1)
+        seq.arm((0,64,0), "east", "flat4")
+        observation = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:air"}
+        result = seq.observe_support(observation)
+        self.assertFalse(result["ready_to_place"])
+        self.assertEqual(seq.state, "awaiting_support_aim")
+
     def test_missing_hit_face_requires_explicit_manual_confirmation(self):
         seq = SpeedTellyPlacementSequence(stable_samples=2)
         seq.arm((5, 70, 9), "north", "flat4")
-        target = {"x":5,"y":70,"z":9,"face":None}
+        target = {"x":5,"y":70,"z":9,"face":None,"block_id":"minecraft:stone"}
         first = seq.observe_support(target)
         self.assertFalse(first["ready_to_place"])
         second = seq.observe_support(target, manual_face_confirmed=True)
@@ -75,7 +83,7 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         seq.arm((0,64,0), "south", "flat4")
         for _ in range(4):
             face = seq.current
-            observation = {"x":face.anchor[0],"y":face.anchor[1],"z":face.anchor[2],"face":face.face}
+            observation = {"x":face.anchor[0],"y":face.anchor[1],"z":face.anchor[2],"face":face.face,"block_id":"minecraft:stone"}
             seq.observe_support(observation)
             seq.observe_support(observation)
             seq.use_sent()
