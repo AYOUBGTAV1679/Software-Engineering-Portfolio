@@ -105,20 +105,22 @@ def test_landing_guard_rejects_slow_vertical_drift(monkeypatch):
     pilot = ExternalTellyPilot(PilotConfig(
         hwnd=1, landing_stable_samples=4, landing_timeout_ms=800,
         landing_position_tolerance=0.08))
-    samples = iter([
-        (-2.0, 70.0), (-1.4, 69.7), (-0.4, 69.5),
-        (-0.3, 69.46), (-0.3, 69.42), (-0.3, 69.38),
-        (-0.3, 69.34), (-0.3, 69.30), (-0.3, 69.26),
-    ])
+    count = [0]
+    y = [70.0]
     monkeypatch.setattr(pilot, "_guard", lambda: True)
+
     def sample():
-        pilot._last_velocity, pilot._previous_y = next(samples)
+        count[0] += 1
+        pilot._last_velocity = -2.0 if count[0] == 1 else (-1.4 if count[0] == 2 else -0.3)
+        y[0] -= 0.04
+        pilot._previous_y = y[0]
         return False
+
     monkeypatch.setattr(pilot, "_sample_fall", sample)
     monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
     clock = [0.0]
     def advance_clock():
-        clock[0] += 0.14
+        clock[0] += 0.01
         return clock[0]
     monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
