@@ -351,6 +351,8 @@ class App:
                 if use_f3:
                     world, _debug_text = read_targeted_block(frame)
                     fall = self.world_state_tracker.update(world['player'])
+                    if fall["falling"] and self.engine.running:
+                        self.engine.stop()
                     target = world['target']
                     dist = world['distance']
                     placement_text = ""
@@ -384,6 +386,12 @@ class App:
                 if use_f3 and "falling=True" in player_text:
                     message += " | F3 FALL WARNING"
             except Exception as exc:
+                if self.placement_verifier.expected is not None:
+                    try:
+                        self.placement_verifier.observe({})
+                    except Exception:
+                        pass
+                self.world_state_tracker.reset()
                 message = f"Vision: {exc}"
             try:
                 self.root.after(0, lambda: self._edge_monitor_result(message))
