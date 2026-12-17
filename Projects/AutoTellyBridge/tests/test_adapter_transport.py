@@ -3,7 +3,6 @@ import socket
 import unittest
 
 from core.adapter_transport import AdapterTransport
-from core.game_adapter import AdapterProtocolError
 
 
 def snapshot_payload(tick=1, sample=400):
@@ -18,6 +17,13 @@ def snapshot_payload(tick=1, sample=400):
         "placement": {"attempted": False, "accepted": False, "support_below": False},
     }
 
+
+def authenticate(stream, token):
+    stream.write((json.dumps({"token": token}) + "\n").encode())
+    stream.flush()
+    return json.loads(stream.readline())
+
+
 class AdapterTransportTests(unittest.TestCase):
     def test_loopback_transport_delivers_validated_snapshot(self):
         received = []
@@ -26,6 +32,7 @@ class AdapterTransportTests(unittest.TestCase):
         try:
             with socket.create_connection((host, port), timeout=2) as sock:
                 stream = sock.makefile("rwb")
+                self.assertTrue(authenticate(stream, transport.auth_token)["authenticated"])
                 stream.write((json.dumps(snapshot_payload()) + "\n").encode())
                 stream.flush()
                 reply = json.loads(stream.readline())
@@ -42,12 +49,30 @@ class AdapterTransportTests(unittest.TestCase):
             bad = snapshot_payload()
             bad["protocol_version"] = 99
             with socket.create_connection((host, port), timeout=2) as sock:
-                sock.sendall((json.dumps(bad) + "\n").encode())
-                reply = json.loads(sock.makefile("rb").readline())
+                stream = sock.makefile("rwb")
+                self.assertTrue(authenticate(stream, transport.auth_token)["authenticated"])
+                stream.write((json.dumps(bad) + "\n").encode())
+                stream.flush()
+                reply = json.loads(stream.readline())
             self.assertFalse(reply["ok"])
             self.assertFalse(transport.session.active)
         finally:
             transport.close()
+
+    def test_unauthenticated_client_cannot_poison_session(self):
+        transport = AdapterTransport("1.8.9", lambda snapshot: None)
+        host, port = transport.start()
+        try:
+            with socket.create_connection((host, port), timeout=2) as sock:
+                stream = sock.makefile("rwb")
+                stream.write(b'{"token":"wrong"}\n')
+                stream.flush()
+                reply = json.loads(stream.readline())
+            self.assertFalse(reply["ok"])
+            self.assertTrue(transport.session.active)
+        finally:
+            transport.close()
+
 
 if __name__ == "__main__":
     unittest.main()
