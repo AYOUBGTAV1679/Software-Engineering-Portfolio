@@ -7,6 +7,9 @@ DEFAULT_BINDINGS = {
     "stop": "F9",
     "toggle_flats": "F10",
     "queue_speed": "F11",
+    "speed_main": "B",
+    "speed_flats_key": "N",
+    "speed_queue_key": "V",
 }
 
 KEY_NAMES = tuple(
