@@ -38,3 +38,19 @@ def test_relative_steps_rejects_invalid_step_count():
         list(relative_steps(100, 0, 0))
     with pytest.raises(ValueError):
         list(relative_steps(100, 0, 241))
+
+
+from core.camera_motion import comfort_profile
+
+
+def test_camera_comfort_profiles_are_deterministic_and_ordered():
+    assert comfort_profile("responsive") == (12, 160)
+    assert comfort_profile("balanced") == (16, 240)
+    assert comfort_profile("gentle") == (24, 420)
+    assert (12, 160)[0] < (16, 240)[0] < (24, 420)[0]
+    assert (12, 160)[1] < (16, 240)[1] < (24, 420)[1]
+
+
+def test_camera_comfort_profile_rejects_unknown_names():
+    with pytest.raises(ValueError):
+        comfort_profile("stealth")
