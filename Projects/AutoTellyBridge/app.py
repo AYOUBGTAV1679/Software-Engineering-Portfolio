@@ -224,7 +224,7 @@ class App:
         self.speed_plan_status.set("Speed Telly: reading F3 target…")
         def worker():
             try:
-                frame = capture_game_frame()
+                frame = capture_game_frame(self.connected_hwnd)
                 world, _ = read_targeted_block(frame)
                 target = world["target"]
                 ledge = (int(target["x"]), int(target["y"]), int(target["z"]))
@@ -357,7 +357,7 @@ class App:
             known = float(self.distance_point_a.get() if label == "a" else self.distance_point_b.get())
             if not 0.25 <= known <= 40:
                 raise ValueError("Known distance must be between 0.25 and 40 blocks.")
-            frame = capture_game_frame()
+            frame = capture_game_frame(self.connected_hwnd)
             from core.vision import analyze_frame
             result = analyze_frame(frame)
             if not result.get("detected") or not result.get("center"):
@@ -395,7 +395,7 @@ class App:
         self.vision_status.set("Placement verifier: reading support block…")
         def worker():
             try:
-                frame = capture_game_frame()
+                frame = capture_game_frame(self.connected_hwnd)
                 world, _ = read_targeted_block(frame)
                 plan = self.placement_verifier.arm(world["target"], expected_id)
                 message = (f"Placement verifier ARMED: expected adjacent block at "
@@ -415,7 +415,7 @@ class App:
         use_f3 = bool(self.track_f3_position.get())
         def worker():
             try:
-                frame = capture_game_frame()
+                frame = capture_game_frame(self.connected_hwnd)
                 result = self.edge_tracker.update(frame)
                 player_text = ""
                 if use_f3:
