@@ -2,7 +2,7 @@
 
 This is the boundary between a version-specific Minecraft integration and AutoTellyBridge. It is a contract and validator, **not an installed Minecraft mod or live data source**.
 
-Each authoritative game-tick snapshot must provide protocol/game version, consecutive tick and sub-tick sample clock (400 samples per tick); player XYZ and full XYZ velocity; grounded/sprinting flags; actual bounding box; camera yaw/pitch; world support block and below-bridge state; actual raycast block/face/hit point; and placement attempted/accepted/support state.
+Each authoritative game-tick snapshot must provide protocol/game version, consecutive tick and sub-tick sample clock (400 samples per tick); player XYZ and full XYZ velocity; grounded/sprinting flags; actual bounding box; camera yaw/pitch; world support block, collision AABBs, and below-bridge state; actual raycast block/face/hit point; and placement attempted/accepted/support state.
 
 Example payload:
 
@@ -42,7 +42,8 @@ Example payload:
       63,
       0
     ],
-    "below_bridge": false
+    "below_bridge": false,
+    "collision_shapes": [{"block": [0, 63, 0], "bounds": [0, 63, 0, 1, 64, 1]}]
   },
   "target": {
     "block": [
@@ -69,7 +70,7 @@ Example payload:
 
 Reviewed upstream Speed Telly source versions: 1.8.9 (Forge) and 1.21.11 (Fabric). This is source compatibility only; it does not imply a particular Lunar Client build accepts custom mods.
 
-Still required before live use: a version-specific in-game adapter that collects these values from supported Minecraft APIs and dispatches movement/camera/placement actions at the matching tick/sample rate. No such adapter or transport is included. OCR/screenshots cannot supply collision geometry, raycast truth or placement confirmation. Do not claim gameplay completion until the adapter and private/offline runtime tests exist.
+Still required before live use: a version-specific in-game adapter that collects these values from supported Minecraft APIs and dispatches movement/camera/placement actions at the matching tick/sample rate. No such in-game adapter is included. A loopback transport is provided, but it has no game-side producer yet. OCR/screenshots cannot supply collision geometry, raycast truth or placement confirmation. Do not claim gameplay completion until the adapter and private/offline runtime tests exist.
 
 The adapter must not use process-memory reads, injection or anti-cheat bypass.
 
