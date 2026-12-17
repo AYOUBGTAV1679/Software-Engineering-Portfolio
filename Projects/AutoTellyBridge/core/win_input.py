@@ -1,43 +1,121 @@
 """Win32 SendInput wrapper for ordinary desktop input."""
 import ctypes
 from ctypes import wintypes
-user32=ctypes.WinDLL("user32",use_last_error=True)
-_last_game_hwnd=None
-INPUT_MOUSE=0; INPUT_KEYBOARD=1; KEYUP=2; MOUSE_MOVE=1; RIGHTDOWN=8; RIGHTUP=16
-VK_W=0x57; VK_CTRL=0x11
-ULONG_PTR=wintypes.WPARAM
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+_last_game_hwnd = None
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+KEYUP = 0x0002
+MOUSE_MOVE = 0x0001
+RIGHTDOWN = 0x0008
+RIGHTUP = 0x0010
+VK_W = 0x57
+VK_CTRL = 0x11
+ULONG_PTR = wintypes.WPARAM
+
+
 class MOUSEINPUT(ctypes.Structure):
-    _fields_=[("dx",wintypes.LONG),("dy",wintypes.LONG),("mouseData",wintypes.DWORD),("dwFlags",wintypes.DWORD),("time",wintypes.DWORD),("dwExtraInfo",ULONG_PTR)]
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
 class KEYBDINPUT(ctypes.Structure):
-    _fields_=[("wVk",wintypes.WORD),("wScan",wintypes.WORD),("dwFlags",wintypes.DWORD),("time",wintypes.DWORD),("dwExtraInfo",ULONG_PTR)]
-class U(ctypes.Union): _fields_=[("mi",MOUSEINPUT),("ki",KEYBDINPUT)]
-class INPUT(ctypes.Structure): _anonymous_=("u",); _fields_=[("type",wintypes.DWORD),("u",U)]
-def _send(x):
-    if user32.SendInput(1,ctypes.byref(x),ctypes.sizeof(INPUT))!=1: raise ctypes.WinError(ctypes.get_last_error())
-def key_down(vk): _send(INPUT(type=INPUT_KEYBOARD,ki=KEYBDINPUT(wVk=vk)))
-def key_up(vk): _send(INPUT(type=INPUT_KEYBOARD,ki=KEYBDINPUT(wVk=vk,dwFlags=KEYUP)))
-def mouse_move_relative(dx,dy=0):
-    if dx or dy: _send(INPUT(type=INPUT_MOUSE,mi=MOUSEINPUT(dx,dy,dwFlags=MOUSE_MOVE)))
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR)]
+
+
+class U(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", U)]
+
+
+def _send(event):
+    if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def key_down(vk):
+    _send(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=vk)))
+
+
+def key_up(vk):
+    _send(INPUT(type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(wVk=vk, dwFlags=KEYUP)))
+
+
+def mouse_move_relative(dx, dy=0):
+    if dx or dy:
+        _send(INPUT(type=INPUT_MOUSE,
+                    mi=MOUSEINPUT(dx, dy, dwFlags=MOUSE_MOVE)))
+
+
 def right_click():
-    _send(INPUT(type=INPUT_MOUSE,mi=MOUSEINPUT(dwFlags=RIGHTDOWN)))
-    _send(INPUT(type=INPUT_MOUSE,mi=MOUSEINPUT(dwFlags=RIGHTUP)))
+    _send(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=RIGHTDOWN)))
+    _send(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=RIGHTUP)))
+
+
 def release_all():
-    for vk in (VK_W,VK_CTRL):
-        try: key_up(vk)
-        except Exception: pass
-    try: _send(INPUT(type=INPUT_MOUSE,mi=MOUSEINPUT(dwFlags=RIGHTUP)))
-    except Exception: pass
+    for vk in (VK_W, VK_CTRL):
+        try:
+            key_up(vk)
+        except Exception:
+            pass
+    try:
+        _send(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=RIGHTUP)))
+    except Exception:
+        pass
+
+
+def _window_title(hwnd):
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buf, len(buf))
+    return buf.value.lower()
+
+
 def _is_game_window(hwnd):
-    if not hwnd: return False
-    buf=ctypes.create_unicode_buffer(512); user32.GetWindowTextW(hwnd,buf,len(buf))
-    title=buf.value.lower(); return "minecraft" in title or "lwjgl" in title
+    if not hwnd or not user32.IsWindowVisible(hwnd):
+        return False
+    title = _window_title(hwnd)
+    return "minecraft" in title or "lwjgl" in title
+
+
+def _find_minecraft_window():
+    """Find a visible Minecraft/LWJGL top-level window, not only a cached one."""
+    matches = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        if _is_game_window(hwnd):
+            matches.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return matches[0] if matches else None
+
+
 def minecraft_is_foreground():
     global _last_game_hwnd
-    hwnd=user32.GetForegroundWindow()
-    if _is_game_window(hwnd): _last_game_hwnd=hwnd; return True
+    hwnd = user32.GetForegroundWindow()
+    if _is_game_window(hwnd):
+        _last_game_hwnd = hwnd
+        return True
     return False
+
+
 def focus_last_minecraft_window():
+    """Focus the last known game window, or discover it if not cached yet."""
     global _last_game_hwnd
-    if not _last_game_hwnd or not user32.IsWindow(_last_game_hwnd): return False
-    user32.ShowWindow(_last_game_hwnd,5); user32.SetForegroundWindow(_last_game_hwnd)
-    return _is_game_window(user32.GetForegroundWindow())
+    if not _last_game_hwnd or not user32.IsWindow(_last_game_hwnd):
+        _last_game_hwnd = _find_minecraft_window()
+    if not _last_game_hwnd:
+        return False
+    user32.ShowWindow(_last_game_hwnd, 5)  # SW_SHOW
+    user32.SetForegroundWindow(_last_game_hwnd)
+    return minecraft_is_foreground()
