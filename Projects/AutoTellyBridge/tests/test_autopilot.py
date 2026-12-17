@@ -47,8 +47,10 @@ def test_landing_guard_does_not_accept_stationary_apex(monkeypatch):
     monkeypatch.setattr(pilot, "_sample_fall", sample)
     monkeypatch.setattr("core.autopilot.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(pilot.stop_event, "wait", lambda _seconds: None)
-    # Force the timeout deterministically.
-    ticks = iter([0.0, 0.0, 0.0, 0.0, 2.0])
-    monkeypatch.setattr("core.autopilot.time.perf_counter", lambda: next(ticks))
+    clock = [0.0]
+    def advance_clock():
+        clock[0] += 0.14
+        return clock[0]
+    monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
     assert pilot.stop_event.is_set()
