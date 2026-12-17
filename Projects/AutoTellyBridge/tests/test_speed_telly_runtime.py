@@ -27,6 +27,9 @@ class SpeedTellyRuntimeTests(unittest.TestCase):
         try:
             with socket.create_connection((host, port), timeout=2) as sock:
                 stream = sock.makefile("rwb")
+                stream.write((json.dumps({"token": runtime.transport.auth_token}) + "\n").encode())
+                stream.flush()
+                self.assertTrue(json.loads(stream.readline())["authenticated"])
                 for tick in (1, 2):
                     stream.write((json.dumps(payload(tick, tick * 400)) + "\n").encode())
                     stream.flush()
