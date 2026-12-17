@@ -52,7 +52,7 @@ class MinecraftSnapshot:
         if not isinstance(payload, Mapping):
             raise AdapterProtocolError("snapshot must be an object")
         protocol_version = payload.get("protocol_version")
-        if isinstance(protocol_version, bool) or protocol_version != PROTOCOL_VERSION:
+        if isinstance(protocol_version, bool) or not isinstance(protocol_version, int) or protocol_version != PROTOCOL_VERSION:
             raise AdapterProtocolError("unsupported protocol version")
         version = payload.get("game_version")
         if version not in SUPPORTED_SOURCE_VERSIONS:
