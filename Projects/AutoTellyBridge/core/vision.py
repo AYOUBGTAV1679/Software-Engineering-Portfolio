@@ -46,7 +46,7 @@ def analyze_frame(frame):
     best_length = 0.0
     best_line = None
     if lines is not None:
-        for item in lines[:, 0, :]:
+        for item in lines.reshape(-1, 4):
             xa, ya, xb, yb = map(int, item)
             dx, dy = xb - xa, yb - ya
             length = math.hypot(dx, dy)
