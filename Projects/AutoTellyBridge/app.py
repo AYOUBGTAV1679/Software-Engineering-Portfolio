@@ -13,7 +13,7 @@ from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
-from core.vision import analyze_game_view, VisionUnavailable
+from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 
 if os.name == "nt":
@@ -41,6 +41,8 @@ class App:
             pass
         self.engine = BridgeEngine(self.on_status)
         self.guided_session = None
+        self.edge_tracker = EdgeMotionTracker()
+        self.edge_monitor_running = False
         self._build_ui()
         self._poll_hotkeys()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -143,8 +145,13 @@ class App:
         ttk.Checkbutton(misc, text="I confirmed the forward direction", variable=self.forward_confirm).pack(anchor="w", pady=(10, 2))
         ttk.Checkbutton(misc, text="Private/offline world where automation is permitted", variable=self.safe_world_confirm).pack(anchor="w")
         ttk.Button(misc, text="Analyze Minecraft screen", command=self.analyze_view).pack(fill="x", pady=(12, 6))
-        self.vision_status = tk.StringVar(value="Vision: not analyzed — experimental read-only detector")
+        edge_buttons = ttk.Frame(misc)
+        edge_buttons.pack(fill="x", pady=(0, 6))
+        ttk.Button(edge_buttons, text="Start live edge tracking", command=self.start_edge_monitor).pack(side="left", fill="x", expand=True, padx=(0, 3))
+        ttk.Button(edge_buttons, text="Stop tracking", command=self.stop_edge_monitor).pack(side="left", fill="x", expand=True, padx=(3, 0))
+        self.vision_status = tk.StringVar(value="Vision: not analyzed — experimental screen-space tracker")
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Label(misc, text="Tracks edge candidates across frames and estimates screen-space offset and optical-flow motion. Cannot infer exact 3-D position; camera turns may resemble falling.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(8, 0))
         ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
@@ -246,6 +253,49 @@ class App:
                 pass
         threading.Thread(target=worker, daemon=True,
                          name="MinecraftScreenObserver").start()
+
+    def start_edge_monitor(self):
+        if self.edge_monitor_running:
+            return
+        if not minecraft_is_foreground() and not focus_last_minecraft_window():
+            messagebox.showwarning("Minecraft not found", "Open Minecraft and focus its game window first.")
+            return
+        self.edge_tracker.reset()
+        self.edge_monitor_running = True
+        self._edge_monitor_tick()
+
+    def stop_edge_monitor(self):
+        self.edge_monitor_running = False
+        self.edge_tracker.reset()
+        self.vision_status.set("Vision: live tracking stopped.")
+
+    def _edge_monitor_tick(self):
+        if not self.edge_monitor_running:
+            return
+        def worker():
+            try:
+                result = self.edge_tracker.update(capture_game_frame())
+                offset = result.get("edge_offset_from_screen_center")
+                if result.get("center"):
+                    message = (f"EDGE: {result['state']} | {result['score']:.0%} | "
+                               f"offset {offset} | stable {result['stable']} | "
+                               f"flowY {result['median_vertical_flow']:.1f}")
+                else:
+                    message = f"EDGE: {result['state']} | no candidate | flowY {result['median_vertical_flow']:.1f}"
+                if result["possible_fall_or_camera_motion"]:
+                    message += " | WARNING: possible fall OR camera movement"
+            except Exception as exc:
+                message = f"Vision: {exc}"
+            try:
+                self.root.after(0, lambda: self._edge_monitor_result(message))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, daemon=True, name="EdgeMotionMonitor").start()
+
+    def _edge_monitor_result(self, message):
+        self.vision_status.set(message)
+        if self.edge_monitor_running:
+            self.root.after(120, self._edge_monitor_tick)
 
     def guided_calibrate(self):
         try:
