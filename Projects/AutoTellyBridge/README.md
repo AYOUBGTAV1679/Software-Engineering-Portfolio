@@ -2,6 +2,12 @@
 
 Windows desktop practice assistant with a dark/purple tabbed interface. It sends ordinary keyboard/mouse input only and does not access Minecraft memory or bypass anti-cheat.
 
+## Direct Minecraft window connection
+
+The Windows app now has a **CONNECT TO MINECRAFT** control. It enumerates visible Minecraft/LWJGL top-level windows, focuses the selected game window, and captures the actual client-area rectangle rather than blindly analyzing the whole primary monitor. Keyboard and mouse actions remain ordinary Windows desktop input and are sent only while Minecraft is the foreground window. The app does not inject code, read process memory, install a Minecraft mod, or require Fabric/Forge.
+
+This is an external desktop connection, not a game-protocol or authoritative world-state connection. Screen analysis and F3 OCR remain best-effort observations; they cannot guarantee correct block placement or cross-version gameplay behavior. Start automation only in a private/offline world where it is permitted, and keep the Stop control available.
+
 ## Current capabilities
 
 - Timed Telly practice sequence with configurable jump phase, mouse turn counts, downward aim adjustment, sprint, and placement burst.
