@@ -101,3 +101,22 @@ class GuidedBridgeSession:
     def _ensure_active(self):
         if self.phase in (Phase.COMPLETE, Phase.ABORTED):
             raise RuntimeError(f"Session is {self.phase.value}")
+
+def estimate_telly_plan(bridge_distance: int, segment_length: int = 6,
+                        blocks_per_turn: int = 3) -> dict:
+    """Return a configurable practice estimate, not a game-state prediction."""
+    for name, value, low, high in (
+        ("bridge_distance", bridge_distance, 1, 256),
+        ("segment_length", segment_length, 2, 10),
+        ("blocks_per_turn", blocks_per_turn, 1, 8),
+    ):
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise ValueError(f"{name} must be an integer from {low} to {high}")
+    cycles = (bridge_distance + segment_length - 1) // segment_length
+    return {
+        "cycles": cycles,
+        "blocks": cycles * blocks_per_turn,
+        "bridge_distance": bridge_distance,
+        "segment_length": segment_length,
+        "blocks_per_turn": blocks_per_turn,
+    }
