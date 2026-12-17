@@ -30,8 +30,8 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Auto Telly Bridge — External Controller")
-        root.geometry("560x650")
-        root.minsize(520, 580)
+        root.geometry("600x800")
+        root.minsize(560, 720)
         root.configure(bg="#10151d")
         self.values = DEFAULTS.copy()
         try:
@@ -94,7 +94,6 @@ class App:
         self.turn_pixels = tk.IntVar(value=self.values.get("turn_pixels", 800))
         self.pitch_pixels = tk.IntVar(value=self.values.get("pitch_pixels", 110))
         self.jump_ms = tk.IntVar(value=self.values.get("jump_ms", 240))
-        self.telly_blocks = tk.IntVar(value=self.values.get("telly_blocks", 9))
         self.fall_blocks = tk.DoubleVar(value=self.values.get("fall_distance", 2.0))
         self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 9))
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
@@ -114,8 +113,6 @@ class App:
         ttk.Spinbox(auto, textvariable=self.pitch_pixels, from_=0, to=500, increment=5, width=10).pack(anchor="w")
         ttk.Label(auto, text="Jump phase duration (milliseconds)").pack(anchor="w", pady=(6, 0))
         ttk.Spinbox(auto, textvariable=self.jump_ms, from_=100, to=600, increment=10, width=10).pack(anchor="w")
-        ttk.Label(auto, text="Blocks per placement burst").pack(anchor="w", pady=(6, 0))
-        ttk.Spinbox(auto, textvariable=self.telly_blocks, from_=2, to=16, width=10).pack(anchor="w")
         ttk.Label(auto, text="Camera jitter / sweep").pack(anchor="w", pady=(8, 0))
         ttk.Scale(auto, from_=0, to=160, variable=self.sweep).pack(fill="x")
         ttk.Checkbutton(auto, text="Hold sprint", variable=self.sprint).pack(anchor="w", pady=3)
@@ -188,7 +185,7 @@ class App:
             bool(self.sprint.get()), False, True,
             max(1, min(64, estimate_telly_plan(int(self.bridge_distance.get()),
                 int(self.segment_length.get()), int(self.blocks_per_turn.get()))["cycles"])),
-            max(2, min(16, int(self.telly_blocks.get()))),
+            max(1, min(16, int(self.blocks_per_turn.get()))),
             max(100, min(600, int(self.jump_ms.get()))),
             max(100, min(3000, int(self.turn_pixels.get()))),
             max(0, min(500, int(self.pitch_pixels.get()))),
@@ -207,7 +204,7 @@ class App:
                     "turn_pixels": int(self.turn_pixels.get()),
                     "pitch_pixels": int(self.pitch_pixels.get()),
                     "jump_ms": int(self.jump_ms.get()),
-                    "telly_blocks": int(self.telly_blocks.get())}
+                    "telly_blocks": int(self.blocks_per_turn.get())}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
