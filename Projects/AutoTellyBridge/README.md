@@ -1,99 +1,114 @@
-# Auto Telly Bridge
+# Telly Bridge — Windows Controller
 
-Windows desktop practice assistant with a dark/purple tabbed interface. It sends ordinary keyboard/mouse input only and does not access Minecraft memory or bypass anti-cheat.
+A Windows desktop application with two selectable control modes. The application remains external to Minecraft; it does not inject code or read game memory.
 
-## Direct Minecraft window connection
+## Modes
 
-The Windows app now has a **CONNECT TO MINECRAFT** control. It enumerates visible Minecraft/LWJGL top-level windows, focuses the selected game window, and captures the actual client-area rectangle rather than blindly analyzing the whole primary monitor. Keyboard and mouse actions remain ordinary Windows desktop input and are sent only while Minecraft is the foreground window. The app does not inject code, read process memory, install a Minecraft mod, or require Fabric/Forge.
+### 1. Normal Telly Bridge
+Uses the project's built-in timed Telly practice controller and the existing bridge-length planner. Its movement timing and screen/OCR observations are experimental; they are not the original Speed Telly algorithm and do not guarantee placement or landing.
 
-This is an external desktop connection, not a game-protocol or authoritative world-state connection. Screen analysis and F3 OCR remain best-effort observations; they cannot guarantee correct block placement or cross-version gameplay behavior. Start automation only in a private/offline world where it is permitted, and keep the Stop control available.
+### 2. Speed Telly (original in-game mod)
+Forwards the documented controls to the original Speed Telly 1.7.13 mod installed in Minecraft:
+- Desktop actions (Start, Pause, Stop, Toggle Flats, Queue Speed) have editable shortcuts in **MISC → Configure key bindings**.
+- The forwarded in-game mod keys (main **B**, chained flats **N**, queued speed **V**) can also be changed there to match the Minecraft Controls screen.
+- Queue Speed sends its configured key once; the upstream mod documents it for use after a qualifying landing.
 
-## Current capabilities
+In this mode, the upstream Minecraft mod—not this Windows app—performs the actual camera movement, jumping, block placement, landing offsets, and recovery. The app is a desktop key-control bridge, not a Python reimplementation of the original algorithm. The desktop shortcut settings are saved locally in `%APPDATA%\\AutoTellyBridge\\settings.json` on Windows.
 
-- Timed Telly practice sequence with configurable jump phase, mouse turn counts, downward aim adjustment, sprint, and placement burst.
-- Bridge-length planner and configurable estimated progress/blocks per cycle.
-- Screen-space edge candidate detection using Canny + Hough line geometry.
-- Live multi-frame candidate persistence tracking and optical-flow motion warnings.
-- Optional Minecraft Java F3 XYZ OCR tracking to estimate player vertical velocity.
+## Required Minecraft compatibility for Speed Telly 1.7.13
 
-## Calibrated edge-distance estimate
+The supplied upstream source README lists only:
+- Minecraft **1.21.11**, Fabric Loader 0.18.6, Fabric API 0.141.3+1.21.11, Java 21.
+- Minecraft **1.8.9**, Forge 11.15.1.2318, Java 8.
 
-The MISC tab includes a two-point empirical calibration for a visible edge. In a private practice world, stand on the same level platform and keep the same resolution, FOV, camera pitch, and player view height. Measure the distance to the same clear edge in blocks, capture Point A, move to a second known distance, and capture Point B. Live tracking then interpolates an approximate distance while the edge remains inside the calibrated range. Calibration is saved in settings.
+The Speed Telly mode will not make the mod work on arbitrary Minecraft versions. The normal desktop mode can send standard Windows input, but its OCR/vision limitations still apply.
 
-This is **not** geometric 3-D reconstruction and must not be treated as an exact safety measurement. It becomes invalid after changing FOV, pitch, resolution, platform elevation/shape, or viewing geometry. It does not automatically control movement or decide when to place a block.
+## Versioned Minecraft adapter contract
 
-## Edge/player tracking limitations
+A strict protocol validator now lives in `core/game_adapter.py`, with its
+requirements documented in `docs/GAME_ADAPTER_PROTOCOL.md`. It requires
+authoritative player velocity/bounds, world collision shapes, raycast target,
+placement outcome, and consecutive tick/sub-tick samples. Invalid or drifting
+snapshots fail closed. This defines the integration boundary; it is **not**
+a live Minecraft adapter, transport, or gameplay implementation. No adapter
+currently feeds these snapshots to the controller.
 
-The edge detector ranks long, near-horizontal screen lines and tracks their persistence. It reports screen-space coordinates/offset, not world-space block coordinates. Textures, GUI overlays, shadows, slabs, stairs, camera angle, resource packs, and FOV can create false positives or hide edges.
+## Local adapter transport
 
-The optional player tracker reads the XYZ line from Minecraft Java's F3 debug overlay. Enable F3 and install both the Python `pytesseract` package and the external Tesseract OCR application. The OCR is approximate and can fail at small GUI scales or unusual fonts. Vertical velocity is estimated from successive OCR samples; it is not a game-physics signal and may be noisy.
+`core/adapter_transport.py` adds a bounded JSON-lines TCP transport bound
+exclusively to `127.0.0.1`. Each session uses a fresh random token and allows
+one authenticated producer. It validates every incoming snapshot through
+`AdapterSession` and rejects malformed/stale data. An authenticated producer
+disconnect or protocol failure stops the runtime and clears its last engine
+frame, preventing stale movement output. The new `core/speed_telly_runtime.py`
+connects validated snapshots to the upstream-derived Speed Telly component
+and emits engine frames through a callback. This is a source-level runtime
+path only: it still does not connect to Minecraft, produce snapshots, or
+dispatch game inputs; the callback runs on the transport worker thread. It is
+not exposed as a ready-to-use gameplay feature in the GUI.
 
-Optical flow can flag motion consistent with falling, but camera turns/pitch changes can look similar. A screen-space edge candidate plus F3 position does **not** provide a full 3-D map or exact distance from the player to the platform edge. The application does not yet autonomously calculate the edge's world coordinates, predict landing reliably, or verify successful block placement. No cross-version or in-game accuracy claim is made.
+## Added upstream Speed Telly component
 
-## Safe testing
+The project now contains an additive integration component at
+`core/speed_telly_component.py`. It composes the existing upstream-derived
+`BridgeCycle`, `ClickCadence`, `SpeedPitch`, and `TurnKeys` primitives into
+a tick-driven component and exposes an engine-frame contract. It is designed
+to sit alongside the existing Normal Telly controller; placement policy and
+contact rate remain configurable separately rather than replacing Normal
+Telly's controller.
 
-Use a private creative/offline world where automation is explicitly permitted. Start on a wide platform, enable F3 if using XYZ tracking, keep Stop available, and validate edge detection manually before trusting any warning. The screen-space edge tracker remains diagnostic only. When F3 tracking is enabled, a sustained OCR-derived downward velocity triggers an emergency stop; this is a conservative failsafe, not a guaranteed fall detector.
+This is a source-level integration step, not yet a live gameplay integration.
+The component validates observation types/finite numeric values and independently enforces consecutive ticks plus the exact 400-sample cadence; cadence drift or a tick gap stops it fail-closed. It requires authoritative game-tick observations.
+No adapter currently supplies those observations from Lunar Client, and the
+component is not wired to the GUI or Windows input dispatcher. It must not be
+described as fully functional in-game or as placing blocks reliably until a
+real supported game adapter and runtime tests exist.
+
+## Upstream engine audit
+
+The original Speed Telly 1.7.13 source has been inspected. Its movement and placement behavior depends on live Minecraft player velocity, grounded state, collision shapes, world raycasts, block state, and tick/render timing. Ports of selected platform-neutral primitives now exist in `core/upstream_speed_telly.py`, `core/turn_path.py`, and `core/flat_line.py`: BridgeCycle, ClickCadence, SpeedPitch, TurnKeys, TurnPath, and FlatLine. Unit tests cover core timing, path endpoints, angular progress, scheduled contact interpolation, and queued tick alignment. The Minecraft-side observations, collision/raycast data, and tick/render input dispatch are still not ported or connected. These modules remain excluded from the Windows executable.
+
+The Windows-only controller does not currently reproduce that engine. The new Python classes are source-derived primitives only; they are not yet called by the controller and cannot operate without a game-state adapter. The timed Normal Telly sequence is not a substitute and must not be presented as equivalent. The source audit and exact integration requirements are documented in [docs/SPEED_TELLY_ENGINE_AUDIT.md](docs/SPEED_TELLY_ENGINE_AUDIT.md). The class-by-class review of the Forge 1.8.9 game adapter and the remaining authoritative-data requirements is in [docs/MINECRAFT_ADAPTER_GAP_ANALYSIS.md](docs/MINECRAFT_ADAPTER_GAP_ANALYSIS.md).
+
+The target design remains one shared upstream-derived movement/jump/camera/recovery core with separate Normal Telly and Speed Telly placement policies. No third movement system is intended. A faithful implementation still needs a reliable way to obtain live game state and apply tick-accurate actions; screenshot/OCR estimates alone do not establish parity.
+
+## Connection and safety
+
+Use **CONNECT TO MINECRAFT** to select the game window. Inputs are sent only while Minecraft is foreground. The app requires the safety confirmations before starting. Use only in a private/offline world or another environment where automation is explicitly permitted. Keep Stop available.
+
+The external application cannot authoritatively read Minecraft's world state. F3 OCR and screen analysis are approximate observations, not proof of successful placement, exact edge geometry, or safe landing. The temporal edge tracker now marks large discontinuity reacquisitions as untrusted and withholds its edge-action-safe/near-edge signal until a stable multi-frame track is re-established.
 
 ## Build and tests
 
 - Windows 10/11, Python 3.10+
 - Build: `build_exe.bat`
 - Tests: `python -m pip install -r requirements.txt pytest` then `python -m pytest -q`
-- Optional F3 OCR also requires the Tesseract executable installed on Windows and available on PATH.
-- GitHub Actions runs tests, compile-checks Python, and builds a Windows x64 EXE.
+- Optional F3 OCR requires the Tesseract executable installed and available on PATH.
+- GitHub Actions runs tests, compile checks, and builds a Windows x64 executable.
 
-## World-coordinate distance and fall-state foundation
+## Upstream source and license
 
-The `core/world_state.py` module parses Minecraft Java F3 XYZ/Facing text and calculates Euclidean or horizontal distance in actual world blocks between two coordinates. It also estimates sustained downward velocity from consecutive F3 samples; this is substantially more meaningful than screen optical flow, but it is still an OCR-derived estimate rather than a direct game-physics event. Keep F3 visible and use a stable sampling interval. Jumping, stairs, knockback, OCR mistakes, and lag can affect the result.
-
-To measure distance to a specific destination/edge in true block coordinates, its world XYZ must also be known. The player XYZ alone cannot reveal the world coordinates of an arbitrary screen edge. The current desktop-only build does not yet read a block's world coordinate from a raycast.
+See `THIRD_PARTY_NOTICES.md`. The upstream Speed Telly source is GPL-3.0-only and its original author notices must be preserved for redistributed derivatives.
 
 
-## F3 target-based placement check (experimental)
+## External-controller and anti-cheat boundaries
 
-The MISC tab now has an optional target placement verifier. With F3 enabled, aim at the support block face, enter an optional expected block ID (for example `minecraft:stone`), and press **Arm verifier from current F3 target**. The verifier predicts the adjacent coordinate from the F3 target face. After placing a block, keep the crosshair on the newly placed block; two consecutive OCR observations of a non-air targeted block at that exact coordinate are required before it reports `target_block_confirmed`.
-
-This is stronger evidence than a click counter or inventory decrease, but it is still not equivalent to reading the game's authoritative world state. OCR errors, a moved crosshair, slabs/stairs, placement rules, and version-specific F3 layouts can prevent confirmation or cause a false reading. The verifier never triggers a placement click and never claims success when the target coordinate or block ID does not match. If the F3 layout does not expose a targeted block face/coordinate, the feature remains unavailable.
-
-## Automatic placement verification status
-
-Automatic placement is **not fully implemented**. The new optional verifier can confirm a target-block raycast after a manually initiated placement under the conditions above, but the automated Telly sequence still does not use this signal to decide when to place the next block. A right-click counter is not proof that a block was placed. A reliable cross-version verifier needs a trustworthy game-state signal (for example, selected-stack count change in Survival plus a stable target-block change check). Screen pixels alone can be ambiguous, and Creative mode does not decrement the stack. Do not treat click counts as placed blocks.
-
-## Targeted block coordinates and placement evidence
-
-The optional `core/targeting.py` adapter OCR-reads the F3 debug overlay to obtain the player's XYZ and, on layouts that expose it, the targeted block XYZ. It calculates player-to-block-center distance in world blocks. This is a true coordinate-space distance when both coordinates are read correctly, not a screen-space estimate. Minecraft versions/localizations differ; if OCR cannot identify the target line, the feature must report unavailable rather than guess.
-
-The module also includes a conservative selected-stack evidence tracker. A one-item decrease after an action proves only that an item was consumed; it does **not** prove a block was placed at the intended coordinate. Therefore the software intentionally does not label this as verified placement. Reliable automatic confirmation requires reading the resulting world block state (for example, through a version-matched in-game companion integration or an allowed server/plugin API). Creative mode has no stack decrement signal.
+Being outside the Minecraft process does not guarantee invisibility or
+anti-cheat safety. Some systems can inspect client processes, while servers
+can independently analyze movement, camera rotation, jump timing, and block
+placement patterns. The project does not hide itself or bypass anti-cheat.
+Use automation only where the server rules explicitly permit it. See
+[docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md](docs/EXTERNAL_CONTROLLER_AND_ANTI_CHEAT.md).
 
 
-## Speed Telly 1.7.13 mechanics reference
+## Offline adapter snapshot replay
 
-The uploaded `Speed-Telly-1.7.13-source.zip` was inspected. It is a Minecraft client mod, not a standalone Windows controller. Its upstream README identifies these supported builds:
+`tools/snapshot_replay.py` replays newline-delimited JSON snapshots through the same strict `AdapterSession` validator and upstream-derived `SpeedTellyComponent` used by the runtime. It is intended for reviewing recordings from a future, permitted version-specific adapter before attempting a private-world integration test.
 
-- Fabric 1.21.11 (Fabric Loader 0.18.6, Fabric API 0.141.3+1.21.11, Java 21).
-- Forge 1.8.9 (Forge 11.15.1.2318, Java 8).
+Run from this project directory:
 
-Its gameplay controls include B for the main speed-telly sequence, N for chained flats, V for a queued speed after a qualifying landing, and Right Shift for settings. It includes 4-block flat and speed patterns, a conditional 5-block flat opener, configurable landing offsets, and recovery/clutch behavior. See the source archive's README and WARNING before use.
+```powershell
+python -m tools.snapshot_replay path\to\recording.jsonl --game-version 1.8.9
+```
 
-### Ported into this Windows project
-
-`core/speed_telly.py` ports the upstream attachment-face geometry for `flat4`, `speed5`, `flat_speed5`, and `recovery4`. It also adds a fail-closed placement state machine:
-1. Two consecutive F3 observations must match the next planned support block coordinate and identify a non-air support block. If the F3 layout exposes the hit face, it must match the planned face. If it does not expose hit-face data, the user must explicitly enable the manual face-confirmation checkbox and visually verify the face; the app does not infer it.
-2. The app re-reads the support target immediately before sending one right-click and refuses the click if the coordinate/available face no longer matches.
-3. The next block is not unlocked until two observations match the predicted destination coordinate and a non-air block ID.
-
-This is the geometry and sequencing foundation, not a full port of the original mod's movement controller. The upstream implementation uses Minecraft's in-process raycast, player velocity, collision shapes, actual interaction context, and post-use world block state. The Windows OCR controller does not have those authoritative game APIs. It therefore must not treat OCR as equivalent to the source mod's world-state confirmation, and it does not yet reproduce the source mod's adaptive camera/movement strokes or automatic segment chaining. The Utility tab includes a live guided Speed Telly workflow: connect the selected Minecraft window, enable F3 target tracking, select a pattern/direction, and press **START GUIDED SEQUENCE** while aiming at the starting ledge block. Keep the Minecraft client area unobstructed by the controller window (placing both windows side-by-side is recommended). The app polls the F3 targeted-block coordinate/face and reports when the planned support block is aimed at; two matching observations are required. Some vanilla F3 layouts do not expose the raycast hit face, so the MISC tab includes an explicit manual face-confirmation checkbox for those layouts. Press **PLACE ONE BLOCK / VERIFY** once: the app refocuses the connected Minecraft window, re-reads the target, and sends exactly one right-click only if the support face still matches. Then aim at the new block and press the same button again; two spaced F3 observations must match the predicted destination and a non-air block ID before the next support face is unlocked. **STOP GUIDED SEQUENCE** cancels the workflow. This is guided, one-click-at-a-time automation—not unattended bridging: camera turns, player movement, jumps, landing prediction, and recovery remain manual. OCR can fail or misread and is not authoritative world-state access. The separate timed engine remains a legacy practice sequencer and is not the Speed Telly algorithm. The existing timed engine remains separate and must not be described as the full Speed Telly algorithm.
-
-### Upstream attribution and license
-
-The uploaded source identifies DanielAtias as original developer, GriGlow as playtester, and aliaggah as security guardian. The original project is GPL-3.0-only. Its copyright, attribution, and license notices must be retained for any redistribution of upstream source or derivative code. The Python geometry/state-machine port is identified as an adaptation; it is not presented as the original Speed Telly source. See `THIRD_PARTY_NOTICES.md`.
-
-
-
-## Experimental calibrated external autopilot (landing-gated)
-
-The AUTO CLICKER tab includes **START CALIBRATED AUTOPILOT (EXPERIMENTAL)**. The external controller now runs explicit phases using ordinary Windows input: sprint/jump, calibrated 180-degree camera turn, downward camera aim, a limited placement burst while moving backward, camera pitch/yaw restoration, then a landing gate. The turn and pitch are calibrated mouse counts, not visual 3-D camera tracking.
-
-Before movement, the app requires the selected Minecraft window, both private-world/direction confirmations, a visible F3 overlay, and a successful F3 XYZ OCR preflight. During movement it samples F3 coordinates. Repeated rapid descent triggers one bounded emergency clutch attempt (up to 12 right-clicks), then stops. After each burst, the next cycle remains locked until downward motion has been observed and multiple near-stationary F3 Y samples suggest a landing. A quiet jump apex is not accepted as a landing. If descent continues without a stable landing, the pilot makes at most one bounded clutch attempt and stops. OCR failure or loss of Minecraft focus releases all held input and stops the controller. Keep a solid block selected for the clutch attempt.
-
-**Important limitations:** this remains an external calibrated controller, not a faithful autonomous port of Speed Telly 1.7.13. It does not read authoritative game physics, know the exact block under the crosshair, verify each placed block, or infer the platform edge's full 3-D position. OCR can miss or misread motion; the landing gate is a conservative estimate, not proof of ground contact. The clutch can fail due to timing, pitch calibration, reach, inventory, server latency, or Minecraft version. Calibrate in a creative test world on a large platform first. The guided Speed Telly workflow remains the safer one-block-at-a-time path for coordinate/face checks.
+Use `-` as the recording path to read JSONL from standard input. The tool stops at the first malformed snapshot, tick gap, or sample-cadence error and reports the source line. Its output contains calculated engine frames only: `actions_dispatched` is always false, and it never sends keyboard/mouse input or connects to Minecraft. Tests cover valid sequential replay, empty recordings, malformed JSON, tick gaps, and cadence drift.

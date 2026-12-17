@@ -48,15 +48,40 @@ def analyze_frame(frame):
         "screen_offset":best["screen_offset"] if best else None,"candidates":candidates[:8],
         "frame_size":(w,h)}
 
+def select_temporal_candidate(candidates, previous_center, max_jump_pixels=180):
+    """Associate a frame's edge candidates with the prior center.
+
+    Returns (candidate, distance, selection). A missing association deliberately
+    falls back to the frame's strongest candidate and marks it as a reacquisition.
+    """
+    if not candidates:
+        return None, None, "no_candidate"
+    if previous_center is None:
+        return candidates[0], None, "initial_best_candidate"
+    px, py = previous_center
+    ranked = []
+    for candidate in candidates:
+        cx, cy = candidate["center"]
+        distance = math.hypot(cx - px, cy - py)
+        if distance <= float(max_jump_pixels):
+            ranked.append((distance - candidate["score"] * 12.0, distance, candidate))
+    if not ranked:
+        return candidates[0], None, "reacquired_best_candidate"
+    _, distance, candidate = min(ranked, key=lambda item: item[0])
+    return candidate, round(distance, 1), "nearest_previous_candidate"
+
+
 class EdgeMotionTracker:
-    """Tracks candidate persistence and optical flow in screen coordinates."""
-    def __init__(self,history=6,near_pixels=95):
+    """Tracks a temporally associated edge candidate and optical flow in screen coordinates."""
+    def __init__(self,history=6,near_pixels=95,max_jump_pixels=180):
         self.history=deque(maxlen=max(2,history)); self.near_pixels=float(near_pixels)
+        self.max_jump_pixels=float(max_jump_pixels)
+        self.previous_center=None
         self.previous_gray=None
         self.previous_player_y=None
         self.previous_player_time=None
     def reset(self):
-        self.history.clear(); self.previous_gray=None
+        self.history.clear(); self.previous_center=None; self.previous_gray=None
         self.previous_player_y=None; self.previous_player_time=None
 
     def update_player_position(self, frame, timestamp=None):
@@ -75,6 +100,24 @@ class EdgeMotionTracker:
                 "position_source":"Minecraft F3 XYZ OCR"}
     def update(self,frame):
         cv2,np=_deps(); result=analyze_frame(frame); h,w=frame.shape[:2]
+        # Prefer temporal continuity over switching to an unrelated stronger line.
+        chosen, association_distance, selection = select_temporal_candidate(
+            result.get("candidates", []), self.previous_center, self.max_jump_pixels)
+        if chosen is None:
+            result.update({"detected":False,"score":0.0,"line":None,
+                "center":None,"screen_offset":None})
+        else:
+            result.update({"detected":True,"score":chosen["score"],
+                "line":chosen["line"],"center":chosen["center"],
+                "screen_offset":chosen["screen_offset"]})
+        result["association_distance"] = association_distance
+        result["tracking_selection"] = selection
+        reacquired = selection == "reacquired_best_candidate"
+        # A large discontinuity is a fresh candidate, not a trusted tracked edge.
+        # Do not let one unrelated line trigger an edge-near action.
+        if reacquired:
+            self.history.clear()
+        self.previous_center=result["center"] if result["detected"] else None
         gray=cv2.cvtColor(frame[:,:,:3],cv2.COLOR_BGR2GRAY)
         flow_y=motion=0.
         if self.previous_gray is not None and self.previous_gray.shape==gray.shape:
@@ -84,18 +127,20 @@ class EdgeMotionTracker:
             flow_y=float(np.median(fy))
             motion=float(np.percentile(np.sqrt(fx*fx+fy*fy),75))
         self.previous_gray=gray
-        self.history.append(result["center"] if result["detected"] else None)
+        self.history.append(result["center"] if result["detected"] and not reacquired else None)
         valid=[p for p in self.history if p is not None]
         stable=len(self.history)>=3 and all(p is not None for p in list(self.history)[-3:])
         center=result["center"]
         offset=(center[0]-w//2,center[1]-h//2) if center else None
-        near=bool(center and center[1]>=h-self.near_pixels)
+        near=bool(stable and center and center[1]>=h-self.near_pixels)
         # This is intentionally only a warning: camera pitch/turn can mimic falling.
         motion_warning=bool(len(self.history)>1 and flow_y < -2.5 and motion>1.8)
         state="NO_EDGE" if not result["detected"] else ("EDGE_TRACKED" if stable else "EDGE_CANDIDATE")
+        if reacquired: state="EDGE_REACQUIRED_UNTRUSTED"
         if near: state="EDGE_NEAR_SCREEN_BOTTOM"
         if motion_warning: state="POSSIBLE_FALL_OR_CAMERA_MOTION"
-        result.update({"state":state,"stable":stable,"history_count":len(valid),
+        result.update({"state":state,"stable":stable,"tracking_reacquired":reacquired,
+            "edge_action_safe":bool(stable and not reacquired),"history_count":len(valid),
             "edge_offset_from_screen_center":offset,"edge_near_screen_bottom":near,
             "median_vertical_flow":round(flow_y,2),"motion_magnitude_p75":round(motion,2),
             "possible_fall_or_camera_motion":motion_warning,
