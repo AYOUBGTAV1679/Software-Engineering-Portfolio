@@ -1,10 +1,19 @@
 # Auto Telly Bridge
 
-Windows external-input prototype for Minecraft Java. It sends ordinary keyboard and mouse events; it does not inject into the game process, read game memory, or bypass anti-cheat systems.
+Windows external-input controller prototype for Minecraft Java. It sends ordinary keyboard and mouse events; it does not inject into the game process, read game memory, or bypass anti-cheat systems.
 
 ## Current status
 
-This is a **timed input prototype**, not a complete Telly Bridge solver. It can hold forward/sprint, sweep the camera, and right-click at configured intervals. It does not detect the destination, recognize platform edges, validate block placement, or adapt its motion to game state. Do not describe it as a finished autonomous bridge system.
+This is a **timed input prototype**, not an autonomous Telly Bridge solver. It can hold forward/sprint, sweep the camera, and send right-clicks at configured intervals. The counter reports clicks sent, not confirmed block placements.
+
+The controller does **not** detect the destination, recognize platform edges, verify block placement, or adapt movement to the game state. It cannot guarantee a successful bridge. Do not describe it as a finished autonomous bridge system.
+
+## Fixes in v0.2
+
+- Resume now restores the forward/sprint key state after Pause.
+- Minecraft window discovery searches visible top-level windows instead of requiring a previously cached game window.
+- Losing game focus stops the input loop and releases held inputs.
+- UI wording distinguishes sent clicks from successfully placed blocks.
 
 Use only in offline worlds or private environments where automation is explicitly permitted.
 
