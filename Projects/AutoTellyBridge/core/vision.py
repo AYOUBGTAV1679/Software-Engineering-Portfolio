@@ -103,6 +103,28 @@ class EdgeMotionTracker:
         return result
 
 
+def estimate_vertical_velocity(previous_y, current_y, elapsed_seconds,
+                                max_abs_speed=100.0):
+    """Estimate F3 vertical speed, rejecting stale or implausible OCR samples.
+
+    Returns None when the interval is too short/long or the coordinate jump
+    exceeds the configured physical plausibility bound. This is a screen/OCR
+    safety filter, not authoritative game physics.
+    """
+    values = (previous_y, current_y, elapsed_seconds, max_abs_speed)
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(v) for v in values):
+        return None
+    if elapsed_seconds < 0.03 or elapsed_seconds > 0.75:
+        return None
+    if max_abs_speed <= 0:
+        return None
+    velocity = (current_y - previous_y) / elapsed_seconds
+    if not math.isfinite(velocity) or abs(velocity) > max_abs_speed:
+        return None
+    return velocity
+
+
 def parse_f3_coordinates(text):
     """Parse the XYZ line copied/OCR-read from Minecraft Java F3 debug text."""
     import re
