@@ -35,6 +35,8 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
         wrong = seq.observe_support({"x":0,"y":64,"z":0,"face":"up"})
         self.assertFalse(wrong["ready_to_place"])
+        first = seq.observe_support({"x":0,"y":64,"z":0,"face":"east"})
+        self.assertFalse(first["ready_to_place"])
         good = seq.observe_support({"x":0,"y":64,"z":0,"face":"east"})
         self.assertTrue(good["ready_to_place"])
         seq.use_sent()
@@ -59,7 +61,9 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         seq.arm((0,64,0), "south", "flat4")
         for _ in range(4):
             face = seq.current
-            seq.observe_support({"x":face.anchor[0],"y":face.anchor[1],"z":face.anchor[2],"face":face.face})
+            observation = {"x":face.anchor[0],"y":face.anchor[1],"z":face.anchor[2],"face":face.face}
+            seq.observe_support(observation)
+            seq.observe_support(observation)
             seq.use_sent()
             dest = face.destination
             result = seq.observe_placed_block({"x":dest[0],"y":dest[1],"z":dest[2],"block_id":"minecraft:stone"})
