@@ -65,7 +65,7 @@ class SpeedTellyGeometryTests(unittest.TestCase):
     def test_block_requires_correct_coordinate_type_and_stability(self):
         seq = SpeedTellyPlacementSequence(stable_samples=2)
         seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
-        observation = {"x":0,"y":64,"z":0,"face":"east"}
+        observation = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
         seq.observe_support(observation)
         seq.observe_support(observation)
         seq.use_sent()
