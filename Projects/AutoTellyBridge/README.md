@@ -10,6 +10,12 @@ Windows desktop practice assistant with a dark/purple tabbed interface. It sends
 - Live multi-frame candidate persistence tracking and optical-flow motion warnings.
 - Optional Minecraft Java F3 XYZ OCR tracking to estimate player vertical velocity.
 
+## Calibrated edge-distance estimate
+
+The MISC tab includes a two-point empirical calibration for a visible edge. In a private practice world, stand on the same level platform and keep the same resolution, FOV, camera pitch, and player view height. Measure the distance to the same clear edge in blocks, capture Point A, move to a second known distance, and capture Point B. Live tracking then interpolates an approximate distance while the edge remains inside the calibrated range. Calibration is saved in settings.
+
+This is **not** geometric 3-D reconstruction and must not be treated as an exact safety measurement. It becomes invalid after changing FOV, pitch, resolution, platform elevation/shape, or viewing geometry. It does not automatically control movement or decide when to place a block.
+
 ## Edge/player tracking limitations
 
 The edge detector ranks long, near-horizontal screen lines and tracks their persistence. It reports screen-space coordinates/offset, not world-space block coordinates. Textures, GUI overlays, shadows, slabs, stairs, camera angle, resource packs, and FOV can create false positives or hide edges.
