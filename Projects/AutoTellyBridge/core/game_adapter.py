@@ -5,6 +5,8 @@ import math
 from typing import Any, Mapping, Optional
 
 PROTOCOL_VERSION = 1
+SAMPLES_PER_TICK = 400
+MAX_COLLISION_SHAPES = 256
 SUPPORTED_SOURCE_VERSIONS = ("1.8.9", "1.21.11")
 
 class AdapterProtocolError(ValueError):
@@ -49,7 +51,8 @@ class MinecraftSnapshot:
     def from_payload(cls, payload: Mapping[str, Any]) -> "MinecraftSnapshot":
         if not isinstance(payload, Mapping):
             raise AdapterProtocolError("snapshot must be an object")
-        if payload.get("protocol_version") != PROTOCOL_VERSION:
+        protocol_version = payload.get("protocol_version")
+        if isinstance(protocol_version, bool) or protocol_version != PROTOCOL_VERSION:
             raise AdapterProtocolError("unsupported protocol version")
         version = payload.get("game_version")
         if version not in SUPPORTED_SOURCE_VERSIONS:
@@ -77,6 +80,8 @@ class MinecraftSnapshot:
         raw_shapes = world.get("collision_shapes")
         if not isinstance(raw_shapes, list):
             raise AdapterProtocolError("world.collision_shapes must be a list")
+        if len(raw_shapes) > MAX_COLLISION_SHAPES:
+            raise AdapterProtocolError("too many collision shapes in one snapshot")
         shapes = []
         for index, shape in enumerate(raw_shapes):
             if not isinstance(shape, Mapping):
@@ -101,6 +106,9 @@ class MinecraftSnapshot:
             raise AdapterProtocolError("target.face is not a Minecraft block face")
         if hit is not None:
             hit = _vector(hit, "target.hit")
+        camera_pitch = _number(player.get("camera_pitch"), "player.camera_pitch")
+        if not -90.0 <= camera_pitch <= 90.0:
+            raise AdapterProtocolError("player.camera_pitch must be between -90 and 90")
         if (block is None) != (face is None) or (block is None) != (hit is None):
             raise AdapterProtocolError("target block, face and hit position must be present together")
         if placement["accepted"] and not placement["attempted"]:
@@ -109,7 +117,7 @@ class MinecraftSnapshot:
             version, tick, sample, _vector(player.get("position"), "player.position"),
             _vector(player.get("velocity"), "player.velocity"), player["grounded"], player["sprinting"],
             box, _number(player.get("camera_yaw"), "player.camera_yaw"),
-            _number(player.get("camera_pitch"), "player.camera_pitch"),
+            camera_pitch,
             tuple(support) if support is not None else None, tuple(shapes), world["below_bridge"],
             tuple(block) if block is not None else None, face, hit,
             placement["attempted"], placement["accepted"], placement["support_below"],
@@ -138,8 +146,12 @@ class AdapterSession:
         if self.last_tick is not None and snap.tick != self.last_tick + 1:
             self.stop()
             raise AdapterProtocolError("tick gap/regression; resynchronization required")
-        if self.last_sample is not None and snap.sample <= self.last_sample:
-            self.stop()
-            raise AdapterProtocolError("sample clock did not advance")
+        if self.last_sample is not None:
+            expected_sample = self.last_sample + SAMPLES_PER_TICK
+            if snap.sample != expected_sample:
+                self.stop()
+                raise AdapterProtocolError(
+                    f"sample cadence mismatch; expected {expected_sample}, got {snap.sample}"
+                )
         self.last_tick, self.last_sample = snap.tick, snap.sample
         return snap
