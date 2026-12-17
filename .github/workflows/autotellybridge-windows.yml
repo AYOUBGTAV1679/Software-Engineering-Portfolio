@@ -20,8 +20,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
+      - name: Install application dependencies
+        run: python -m pip install --upgrade pip -r Projects/AutoTellyBridge/requirements.txt pyinstaller
       - name: Build Windows executable
         working-directory: Projects/AutoTellyBridge
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AutoTellyBridge --collect-submodules core app.py
