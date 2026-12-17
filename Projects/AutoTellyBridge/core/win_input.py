@@ -88,8 +88,8 @@ def _is_game_window(hwnd):
     return "minecraft" in title or "lwjgl" in title
 
 
-def _find_minecraft_window():
-    """Find a visible Minecraft/LWJGL top-level window, not only a cached one."""
+def list_minecraft_windows():
+    """Return visible Minecraft/LWJGL windows with stable HWND handles."""
     matches = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -99,7 +99,35 @@ def _find_minecraft_window():
         return True
 
     user32.EnumWindows(visit, 0)
-    return matches[0] if matches else None
+    return matches
+
+
+def _find_minecraft_window():
+    matches = list_minecraft_windows()
+    return matches[0]["hwnd"] if matches else None
+
+
+def connect_minecraft_window(hwnd=None):
+    """Remember and focus a selected Minecraft window; no process injection."""
+    global _last_game_hwnd
+    if hwnd is None:
+        hwnd = _find_minecraft_window()
+    if not hwnd or not user32.IsWindow(hwnd) or not _is_game_window(hwnd):
+        return False
+    _last_game_hwnd = hwnd
+    user32.ShowWindow(hwnd, 5)
+    user32.SetForegroundWindow(hwnd)
+    return minecraft_is_foreground()
+
+
+def minecraft_window_info():
+    """Describe the currently foreground Minecraft window, if any."""
+    hwnd = user32.GetForegroundWindow()
+    if not _is_game_window(hwnd):
+        return None
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buf, len(buf))
+    return {"hwnd": hwnd, "title": buf.value}
 
 
 def minecraft_is_foreground():
