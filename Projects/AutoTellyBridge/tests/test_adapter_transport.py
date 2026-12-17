@@ -1,5 +1,6 @@
 import json
 import socket
+import threading
 import unittest
 
 from core.adapter_transport import AdapterTransport
@@ -72,6 +73,28 @@ class AdapterTransportTests(unittest.TestCase):
             self.assertTrue(transport.session.active)
         finally:
             transport.close()
+
+
+    def test_idle_authenticated_producer_times_out_and_stops_session(self):
+        stopped = threading.Event()
+        transport = AdapterTransport(
+            "1.8.9", lambda snapshot: None,
+            on_stopped=stopped.set, producer_timeout_seconds=0.15,
+        )
+        host, port = transport.start()
+        try:
+            with socket.create_connection((host, port), timeout=2) as sock:
+                stream = sock.makefile("rwb")
+                self.assertTrue(authenticate(stream, transport.auth_token)["authenticated"])
+                self.assertTrue(stopped.wait(2.0))
+                self.assertFalse(transport.session.active)
+                stream.close()
+        finally:
+            transport.close()
+
+    def test_rejects_invalid_producer_timeout(self):
+        with self.assertRaises(ValueError):
+            AdapterTransport("1.8.9", lambda snapshot: None, producer_timeout_seconds=0)
 
 
 if __name__ == "__main__":
