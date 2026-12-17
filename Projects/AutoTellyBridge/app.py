@@ -157,9 +157,9 @@ class App:
 
         actions = ttk.Frame(auto)
         actions.pack(fill="x", pady=(15, 4))
-        ttk.Button(actions, text="START (F7)", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
-        ttk.Button(actions, text="PAUSE (F8)", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
-        ttk.Button(actions, text="STOP (F9)", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(actions, text="START", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(actions, text="PAUSE", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(actions, text="STOP", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
 
         ttk.Label(utility, text="TELLY BRIDGE PLAN", font=("Segoe UI", 12, "bold")).pack(anchor="w")
@@ -211,7 +211,7 @@ class App:
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
                 "Requires mouse calibration; it cannot detect the void or verify blocks. Use a private creative world.")
         tk.Label(box, text=note, bg="#090a10", fg="#e6bd78", justify="left", wraplength=550, font=("Segoe UI", 9)).pack(fill="x", pady=(10, 0))
-        ttk.Label(box, text="F7 start/resume · F8 pause · F9 emergency stop", style="Sub.TLabel").pack(anchor="w", pady=(7, 0))
+        ttk.Label(box, text="Start / Pause / Emergency Stop and mod controls are rebindable in MISC → Configure key bindings.", style="Sub.TLabel", wraplength=540).pack(anchor="w", pady=(7, 0))
         self.update_plan()
 
     def _cps_changed(self, _value=None):
@@ -312,9 +312,9 @@ class App:
             return
         if self.mode.get() == "Speed Telly":
             if not self.speed_mod.start_main():
-                messagebox.showwarning("Speed Telly", "Could not send the B key. Check Minecraft focus and key bindings.")
+                messagebox.showwarning("Speed Telly", "Could not send the configured main key. Check Minecraft focus and the mod key binding.")
                 return
-            self.speed_mod_status.set("Speed Telly Mod: running · holding B.")
+            self.speed_mod_status.set("Speed Telly Mod: running · holding " + self.keybindings.name("speed_main") + ".")
             self.status.set("Status: SPEED TELLY MOD RUNNING")
             self.progress.set("Original in-game mod handles movement, camera, placement and recovery.")
             return
@@ -343,7 +343,7 @@ class App:
             messagebox.showinfo("Speed Telly", "Start Speed Telly first; N is held during an active bridge.")
             return
         active = self.speed_mod.toggle_flats()
-        self.speed_mod_status.set("Chained flats N held." if active else "Chained flats N released.")
+        self.speed_mod_status.set("Chained flats " + self.keybindings.name("speed_flats_key") + (" held." if active else " released."))
 
     def queue_speed(self):
         if self.mode.get() != "Speed Telly":
@@ -353,7 +353,7 @@ class App:
             messagebox.showwarning("Minecraft", "Connect to and focus Minecraft first.")
             return
         self.speed_mod.queue_speed()
-        self.speed_mod_status.set("V sent once; use after a qualifying landing.")
+        self.speed_mod_status.set(self.keybindings.name("speed_queue_key") + " sent once; use after a qualifying landing.")
 
     def pause(self):
         if self.mode.get() == "Speed Telly":
@@ -402,8 +402,10 @@ class App:
         win.transient(self.root)
         win.grab_set()
         ttk.Label(win, text="Choose a unique key for each action. Changes are saved with settings.").pack(anchor="w", padx=12, pady=(12, 8))
-        labels = {"start":"Start / Resume", "pause":"Pause", "stop":"Emergency Stop",
-                  "toggle_flats":"Speed Telly chained flats", "queue_speed":"Speed Telly queue speed"}
+        labels = {"start":"Desktop: Start / Resume", "pause":"Desktop: Pause", "stop":"Desktop: Emergency Stop",
+                  "toggle_flats":"Desktop: Toggle chained flats", "queue_speed":"Desktop: Queue speed",
+                  "speed_main":"Minecraft mod: Main key (B)", "speed_flats_key":"Minecraft mod: Flats key (N)",
+                  "speed_queue_key":"Minecraft mod: Queue speed key (V)"}
         variables = {}
         grid = ttk.Frame(win, padding=12)
         grid.pack(fill="both", expand=True)
@@ -420,6 +422,7 @@ class App:
                 messagebox.showerror("Key conflict", "Choose a different key for each action: " + ", ".join(conflicts), parent=win)
                 return
             self.keybindings = Keybindings(candidate)
+            self.speed_mod.bindings = self.keybindings
             self.save()
             win.destroy()
         buttons = ttk.Frame(win, padding=12)
