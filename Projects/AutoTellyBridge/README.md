@@ -58,3 +58,27 @@ Automatic placement is **not fully implemented**. The new optional verifier can 
 The optional `core/targeting.py` adapter OCR-reads the F3 debug overlay to obtain the player's XYZ and, on layouts that expose it, the targeted block XYZ. It calculates player-to-block-center distance in world blocks. This is a true coordinate-space distance when both coordinates are read correctly, not a screen-space estimate. Minecraft versions/localizations differ; if OCR cannot identify the target line, the feature must report unavailable rather than guess.
 
 The module also includes a conservative selected-stack evidence tracker. A one-item decrease after an action proves only that an item was consumed; it does **not** prove a block was placed at the intended coordinate. Therefore the software intentionally does not label this as verified placement. Reliable automatic confirmation requires reading the resulting world block state (for example, through a version-matched in-game companion integration or an allowed server/plugin API). Creative mode has no stack decrement signal.
+
+
+## Speed Telly 1.7.13 mechanics reference
+
+The uploaded `Speed-Telly-1.7.13-source.zip` was inspected. It is a Minecraft client mod, not a standalone Windows controller. Its upstream README identifies these supported builds:
+
+- Fabric 1.21.11 (Fabric Loader 0.18.6, Fabric API 0.141.3+1.21.11, Java 21).
+- Forge 1.8.9 (Forge 11.15.1.2318, Java 8).
+
+Its gameplay controls include B for the main speed-telly sequence, N for chained flats, V for a queued speed after a qualifying landing, and Right Shift for settings. It includes 4-block flat and speed patterns, a conditional 5-block flat opener, configurable landing offsets, and recovery/clutch behavior. See the source archive's README and WARNING before use.
+
+### Ported into this Windows project
+
+`core/speed_telly.py` ports the upstream attachment-face geometry for `flat4`, `speed5`, `flat_speed5`, and `recovery4`. It also adds a fail-closed placement state machine:
+1. The observed F3 targeted block coordinate and face must match the next planned support face.
+2. The caller must explicitly submit the use action.
+3. The next block is not unlocked until the observed target coordinate and non-air block ID match the predicted destination for consecutive samples.
+
+This is the geometry and sequencing foundation, not a full port of the original mod's movement controller. The upstream implementation uses Minecraft's in-process raycast, player velocity, collision shapes, actual interaction context, and post-use world block state. The Windows OCR controller does not have those authoritative game APIs. It therefore must not treat OCR as equivalent to the source mod's world-state confirmation, and it does not yet reproduce the source mod's adaptive camera/movement strokes or automatic segment chaining. The existing timed engine remains separate and must not be described as the full Speed Telly algorithm.
+
+### Upstream attribution and license
+
+The uploaded source identifies DanielAtias as original developer, GriGlow as playtester, and aliaggah as security guardian. The original project is GPL-3.0-only. Its copyright, attribution, and license notices must be retained for any redistribution of upstream source or derivative code. The Python geometry/state-machine port is identified as an adaptation; it is not presented as the original Speed Telly source. See `THIRD_PARTY_NOTICES.md`.
+
