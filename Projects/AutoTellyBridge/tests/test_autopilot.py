@@ -25,10 +25,10 @@ def test_f3_monitor_loss_stops_instead_of_continuing(monkeypatch):
 
 
 def test_landing_guard_requires_descent_then_stable_samples(monkeypatch):
-    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_stable_samples=4))
+    pilot = ExternalTellyPilot(PilotConfig(hwnd=1, landing_stable_samples=5))
     samples = iter([
         (-2.0, 70.0), (-1.4, 69.7), (-0.2, 69.5),
-        (0.1, 69.5), (-0.1, 69.5), (0.0, 69.5),
+        (0.1, 69.5), (-0.1, 69.5), (0.0, 69.5), (0.05, 69.5),
     ])
     monkeypatch.setattr(pilot, "_guard", lambda: True)
     def sample():
