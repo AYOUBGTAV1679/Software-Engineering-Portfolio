@@ -4,9 +4,15 @@ Windows external-input controller prototype for Minecraft Java. It sends ordinar
 
 ## Current status
 
-This is a **timed input prototype**, not an autonomous Telly Bridge solver. It can hold forward/sprint, sweep the camera, and send right-clicks at configured intervals. The counter reports clicks sent, not confirmed block placements.
+This is a **timed input prototype with an experimental, read-only screenshot observer**, not an autonomous Telly Bridge solver. It can hold forward/sprint, sweep the camera, and send right-clicks at configured intervals. The counter reports clicks sent, not confirmed block placements.
 
 The controller does **not** detect the destination, recognize platform edges, verify block placement, or adapt movement to the game state. It cannot guarantee a successful bridge. Do not describe it as a finished autonomous bridge system.
+
+## Experimental vision observer
+
+Press **Analyze Minecraft screen** while Minecraft is the foreground window. The app captures the primary display and reports a possible edge candidate and its heuristic strength. This is diagnostic only; inspect the scene yourself. No screenshot is uploaded or stored by this feature.
+
+Dependencies are installed from `requirements.txt` during the Windows build.
 
 ## Fixes in v0.2
 
