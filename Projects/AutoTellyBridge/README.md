@@ -88,3 +88,12 @@ This is the geometry and sequencing foundation, not a full port of the original 
 
 The uploaded source identifies DanielAtias as original developer, GriGlow as playtester, and aliaggah as security guardian. The original project is GPL-3.0-only. Its copyright, attribution, and license notices must be retained for any redistribution of upstream source or derivative code. The Python geometry/state-machine port is identified as an adaptation; it is not presented as the original Speed Telly source. See `THIRD_PARTY_NOTICES.md`.
 
+
+
+## Experimental calibrated external autopilot (new)
+
+The AUTO CLICKER tab now includes **START CALIBRATED AUTOPILOT (EXPERIMENTAL)**. It runs a bounded timed sequence using ordinary Windows input: sprint/jump, calibrated 180-degree camera turn, downward pitch, a short placement burst while moving backward, pitch restoration, and camera return. It uses the existing jump duration, turn-count, downward-pitch, sprint, CPS, bridge-length, and blocks-per-cycle settings. F7/F8/F9 remain available for the legacy sequencer; the Stop button/F9 emergency stop releases held keys and mouse buttons.
+
+Before any movement, the app requires the selected Minecraft window, both private-world/direction confirmations, a visible F3 overlay, and a successful F3 XYZ OCR preflight. During the sequence it samples F3 coordinates; repeated rapid downward movement triggers one bounded emergency clutch attempt (up to 12 right-clicks over a short window), then stops. If F3 OCR fails mid-run, it stops rather than continuing without fall monitoring. The user must have a solid block selected for the clutch attempt.
+
+**Important limitations:** this is an external calibrated macro, not a faithful autonomous port of Speed Telly 1.7.13. It does not know the exact block under the crosshair, does not verify each placed block, cannot infer the platform edge's 3-D position, and cannot guarantee a landing or clutch. F3 OCR sampling may miss a fall between samples; the clutch can fail due to timing, pitch calibration, reach, inventory, or Minecraft version. Calibrate in a creative test world on a large platform first. The guided Speed Telly pattern workflow remains the safer one-block-at-a-time path for coordinate/face checks.
