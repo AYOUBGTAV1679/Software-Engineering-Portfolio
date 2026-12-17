@@ -48,107 +48,121 @@ class App:
     def _build_ui(self):
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("TFrame", background="#10151d")
-        style.configure("TLabel", background="#10151d", foreground="#e8edf5",
-                        font=("Segoe UI", 10))
-        style.configure("Title.TLabel", font=("Segoe UI", 19, "bold"), foreground="#fff")
-        style.configure("Sub.TLabel", foreground="#9eacbf")
-        style.configure("TButton", font=("Segoe UI", 10, "bold"), padding=8)
-        style.configure("TCheckbutton", background="#10151d", foreground="#e8edf5")
-        style.configure("TLabelframe", background="#10151d", foreground="#e8edf5")
-        style.configure("TLabelframe.Label", background="#10151d", foreground="#8ec5ff")
+        style.configure("TFrame", background="#090a10")
+        style.configure("TLabel", background="#090a10", foreground="#f0efff", font=("Segoe UI", 10))
+        style.configure("Sub.TLabel", foreground="#aaa8c4", background="#090a10")
+        style.configure("TButton", font=("Segoe UI", 10, "bold"), padding=8, background="#7957e8", foreground="white")
+        style.map("TButton", background=[("active", "#9678ff"), ("pressed", "#6040c8")])
+        style.configure("TCheckbutton", background="#090a10", foreground="#f0efff")
+        style.configure("TNotebook", background="#090a10", borderwidth=0)
+        style.configure("TNotebook.Tab", background="#29223f", foreground="#eee8ff", padding=(18, 8), font=("Segoe UI", 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", "#7957e8")], foreground=[("selected", "#ffffff")])
+        style.configure("TLabelframe", background="#090a10", foreground="#e8e2ff")
+        style.configure("TLabelframe.Label", background="#090a10", foreground="#c6b5ff")
 
-        box = ttk.Frame(self.root, padding=20)
+        box = ttk.Frame(self.root, padding=18)
         box.pack(fill="both", expand=True)
-        ttk.Label(box, text="AUTO TELLY BRIDGE", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(box, text="Windows external input controller · Prototype v0.2",
-                  style="Sub.TLabel").pack(anchor="w", pady=(2, 15))
+        header = tk.Frame(box, bg="#090a10")
+        header.pack(fill="x", pady=(0, 12))
+        tk.Label(header, text="AUTO TELLY", bg="#090a10", fg="#ffffff", font=("Segoe UI", 18, "bold")).pack(side="left")
+        tk.Label(header, text=" BRIDGE", bg="#090a10", fg="#9d80ff", font=("Segoe UI", 18, "bold")).pack(side="left")
+        tk.Label(header, text="Windows controller", bg="#090a10", fg="#aaa8c4", font=("Segoe UI", 9)).pack(side="right", anchor="s")
 
-        status = tk.Frame(box, bg="#192332", padx=12, pady=10)
-        status.pack(fill="x", pady=(0, 12))
+        status = tk.Frame(box, bg="#171522", padx=12, pady=9)
+        status.pack(fill="x", pady=(0, 10))
         self.status = tk.StringVar(value="Status: STOPPED")
-        self.progress = tk.StringVar(value="Right-clicks sent: 0 / 20")
-        tk.Label(status, textvariable=self.status, bg="#192332",
-                 fg="#8ee6b0").pack(anchor="w")
-        tk.Label(status, textvariable=self.progress, bg="#192332",
-                 fg="#c3cedd").pack(anchor="w", pady=(4, 0))
+        self.progress = tk.StringVar(value="Clicks sent: 0 / 20")
+        tk.Label(status, textvariable=self.status, bg="#171522", fg="#9ee7b4", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        tk.Label(status, textvariable=self.progress, bg="#171522", fg="#d2cce8").pack(anchor="w", pady=(3, 0))
 
-        group = ttk.LabelFrame(box, text="Movement settings", padding=12)
-        group.pack(fill="x")
-        self.block = tk.IntVar(value=self.values["block_count"])
-        self.sweep = tk.IntVar(value=self.values["sweep_pixels"])
-        self.period = tk.DoubleVar(value=self.values["sweep_seconds"])
-        self.interval = tk.DoubleVar(value=self.values["place_interval"])
-        self.sprint = tk.BooleanVar(value=self.values["sprint"])
-        self.camera = tk.BooleanVar(value=self.values["camera_sweep"])
+        tabs = ttk.Notebook(box)
+        tabs.pack(fill="both", expand=True)
+        auto = ttk.Frame(tabs, padding=12)
+        utility = ttk.Frame(tabs, padding=12)
+        misc = ttk.Frame(tabs, padding=12)
+        tabs.add(auto, text="AUTO CLICKER")
+        tabs.add(utility, text="UTILITY")
+        tabs.add(misc, text="MISC")
 
-        settings = [
-            (0, "Right-click count (not confirmed blocks)", self.block, 1, 256, 1),
-            (1, "Camera sweep (mouse pixels)", self.sweep, 0, 160, 1),
-            (2, "Sweep cycle (seconds)", self.period, .25, 4, .05),
-            (3, "Right-click interval (seconds)", self.interval, .12, .8, .01),
-        ]
-        for row, label, variable, low, high, step in settings:
-            ttk.Label(group, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            ttk.Spinbox(group, textvariable=variable, from_=low, to=high,
-                        increment=step, width=10).grid(row=row, column=1, sticky="e", pady=4)
+        self.block = tk.IntVar(value=self.values.get("block_count", 20))
+        self.sweep = tk.IntVar(value=self.values.get("sweep_pixels", 26))
+        self.period = tk.DoubleVar(value=self.values.get("sweep_seconds", .72))
+        self.interval = tk.DoubleVar(value=self.values.get("place_interval", .22))
+        self.sprint = tk.BooleanVar(value=self.values.get("sprint", True))
+        self.camera = tk.BooleanVar(value=self.values.get("camera_sweep", True))
+        self.cps = tk.DoubleVar(value=round(1 / max(.12, self.interval.get()), 1))
+        self.fall_blocks = tk.DoubleVar(value=self.values.get("fall_distance", 2.0))
+        self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 3))
+        self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
+        self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
 
-        ttk.Checkbutton(group, text="Hold sprint (Ctrl + W)", variable=self.sprint).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(8, 2))
-        ttk.Checkbutton(group, text="Smooth camera sweep", variable=self.camera).grid(
-            row=5, column=0, columnspan=2, sticky="w")
+        ttk.Label(auto, text="Auto clicker [bind: none]").pack(anchor="w", pady=(2, 5))
+        ttk.Label(auto, text="Right clicker [bind: none]").pack(anchor="w")
+        ttk.Label(auto, text="Placement rate (CPS)").pack(anchor="w", pady=(9, 0))
+        cpsrow = ttk.Frame(auto)
+        cpsrow.pack(fill="x")
+        ttk.Scale(cpsrow, from_=1.0, to=8.0, variable=self.cps, command=self._cps_changed).pack(side="left", fill="x", expand=True)
+        ttk.Label(cpsrow, textvariable=self.cps, width=5).pack(side="right")
+        ttk.Label(auto, text="Camera jitter / sweep").pack(anchor="w", pady=(8, 0))
+        ttk.Scale(auto, from_=0, to=160, variable=self.sweep).pack(fill="x")
+        ttk.Checkbutton(auto, text="Hold sprint", variable=self.sprint).pack(anchor="w", pady=3)
+        ttk.Checkbutton(auto, text="Camera movement (prototype)", variable=self.camera).pack(anchor="w")
 
-        controls = ttk.Frame(box)
-        controls.pack(fill="x", pady=14)
-        ttk.Button(controls, text="START (F7)", command=self.start).pack(
-            side="left", expand=True, fill="x", padx=(0, 5))
-        ttk.Button(controls, text="PAUSE (F8)", command=self.pause).pack(
-            side="left", expand=True, fill="x", padx=5)
-        ttk.Button(controls, text="STOP (F9)", command=self.stop).pack(
-            side="left", expand=True, fill="x", padx=(5, 0))
-        ttk.Button(box, text="Analyze Minecraft screen", command=self.analyze_view).pack(fill="x", pady=(0, 6))
-        self.vision_status = tk.StringVar(
-            value="Vision: not analyzed — analysis is experimental and read-only")
-        ttk.Label(box, textvariable=self.vision_status, style="Sub.TLabel",
-                  wraplength=560).pack(anchor="w", pady=(2, 6))
-        guided = ttk.LabelFrame(box, text="Guided destination tracker (manual confirmation)", padding=10)
-        guided.pack(fill="x", pady=(8, 0))
-        self.target_blocks = tk.IntVar(value=20)
+        actions = ttk.Frame(auto)
+        actions.pack(fill="x", pady=(15, 4))
+        ttk.Button(actions, text="START (F7)", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(actions, text="PAUSE (F8)", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(actions, text="STOP (F9)", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        ttk.Label(utility, text="TELLY BRIDGE PLAN", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(utility, text="Bridge length (horizontal blocks)").pack(anchor="w", pady=(10, 0))
+        ttk.Spinbox(utility, textvariable=self.bridge_distance, from_=1, to=256, width=9, command=self.update_plan).pack(anchor="w")
+        ttk.Label(utility, text="Blocks placed per turn (typical starting value: 3)").pack(anchor="w", pady=(8, 0))
+        ttk.Spinbox(utility, textvariable=self.blocks_per_turn, from_=1, to=8, width=9, command=self.update_plan).pack(anchor="w")
+        ttk.Label(utility, text="Fall / air window (blocks; planning only)").pack(anchor="w", pady=(8, 0))
+        ttk.Spinbox(utility, textvariable=self.fall_blocks, from_=.5, to=5.0, increment=.25, width=9, command=self.update_plan).pack(anchor="w")
+        ttk.Button(utility, text="Calculate block plan", command=self.update_plan).pack(fill="x", pady=(10, 6))
+        ttk.Label(utility, textvariable=self.plan_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Label(utility, text="Estimate only: not live fall detection or verified placement.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(8, 0))
+
         self.forward_confirm = tk.BooleanVar(value=False)
         self.safe_world_confirm = tk.BooleanVar(value=False)
-        self.guided_status = tk.StringVar(value="Guided session: not started")
-        row = ttk.Frame(guided)
-        row.pack(fill="x")
-        ttk.Label(row, text="Destination length (blocks)").pack(side="left")
-        ttk.Spinbox(row, textvariable=self.target_blocks, from_=1, to=256,
-                    width=7).pack(side="right")
-        ttk.Checkbutton(guided, text="I confirmed the forward direction",
-                        variable=self.forward_confirm).pack(anchor="w")
-        ttk.Checkbutton(guided, text="I am in a world where automation is permitted",
-                        variable=self.safe_world_confirm).pack(anchor="w")
-        buttons = ttk.Frame(guided)
-        buttons.pack(fill="x", pady=(6, 4))
-        ttk.Button(buttons, text="Calibrate", command=self.guided_calibrate).pack(
-            side="left", expand=True, fill="x", padx=(0, 3))
-        ttk.Button(buttons, text="Check edge", command=self.guided_edge).pack(
-            side="left", expand=True, fill="x", padx=3)
-        ttk.Button(buttons, text="Confirm edge / block", command=self.guided_block).pack(
-            side="left", expand=True, fill="x", padx=3)
-        ttk.Button(buttons, text="Abort", command=self.guided_abort).pack(
-            side="left", expand=True, fill="x", padx=(3, 0))
-        ttk.Label(guided, textvariable=self.guided_status, style="Sub.TLabel",
-                  wraplength=550).pack(anchor="w")
-        ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
+        ttk.Label(misc, text="SAFETY & DIAGNOSTICS", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Checkbutton(misc, text="I confirmed the forward direction", variable=self.forward_confirm).pack(anchor="w", pady=(10, 2))
+        ttk.Checkbutton(misc, text="Private/offline world where automation is permitted", variable=self.safe_world_confirm).pack(anchor="w")
+        ttk.Button(misc, text="Analyze Minecraft screen", command=self.analyze_view).pack(fill="x", pady=(12, 6))
+        self.vision_status = tk.StringVar(value="Vision: not analyzed — experimental read-only detector")
+        ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
-        note = ("Prototype only: timed input, not a vision-guided Telly solver. "
-                "It cannot detect the destination, recognize platform edges, or verify "
-                "block placement. Use only where automation is explicitly permitted.")
-        tk.Label(box, text=note, bg="#10151d", fg="#e6bd78", justify="left",
-                 wraplength=545, font=("Segoe UI", 9)).pack(fill="x", pady=(14, 0))
-        ttk.Label(box, text="F7 start/resume · F8 pause · F9 emergency stop",
-                  style="Sub.TLabel").pack(anchor="w", pady=(12, 0))
+        note = ("Telly is a jump, turn back, place blocks underneath/behind, then turn forward again sequence. "
+                "Start currently runs the timed input prototype, not the complete Telly sequence.")
+        tk.Label(box, text=note, bg="#090a10", fg="#e6bd78", justify="left", wraplength=550, font=("Segoe UI", 9)).pack(fill="x", pady=(10, 0))
+        ttk.Label(box, text="F7 start/resume · F8 pause · F9 emergency stop", style="Sub.TLabel").pack(anchor="w", pady=(7, 0))
+        self.update_plan()
+
+    def _cps_changed(self, _value=None):
+        try:
+            self.interval.set(1.0 / max(1.0, float(self.cps.get())))
+        except (ValueError, tk.TclError, ZeroDivisionError):
+            pass
+
+    def update_plan(self):
+        try:
+            distance = max(1, min(256, int(self.bridge_distance.get())))
+            per_turn = max(1, min(8, int(self.blocks_per_turn.get())))
+            fall = max(.5, min(5.0, float(self.fall_blocks.get())))
+            cycles = (distance + 2) // 3
+            total = cycles * per_turn
+            self.plan_status.set(
+                f"Estimate: {cycles} Telly cycles · {total} placed blocks "
+                f"({per_turn} per turn) · fall window {fall:g} blocks. "
+                "Tune in a safe practice world.")
+        except (ValueError, tk.TclError):
+            self.plan_status.set("Enter valid distances and block counts.")
 
     def config(self):
+        self._cps_changed()
         return EngineConfig(
             max(1, min(256, int(self.block.get()))),
             max(0, min(160, int(self.sweep.get()))),
@@ -161,7 +175,10 @@ class App:
             cfg = self.config()
             data = {"block_count": cfg.block_count, "sweep_pixels": cfg.sweep_pixels,
                     "sweep_seconds": cfg.sweep_seconds, "place_interval": cfg.place_interval,
-                    "sprint": cfg.sprint, "camera_sweep": cfg.camera_sweep}
+                    "sprint": cfg.sprint, "camera_sweep": cfg.camera_sweep,
+                    "fall_distance": float(self.fall_blocks.get()),
+                    "blocks_per_turn": int(self.blocks_per_turn.get()),
+                    "bridge_distance": int(self.bridge_distance.get())}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
