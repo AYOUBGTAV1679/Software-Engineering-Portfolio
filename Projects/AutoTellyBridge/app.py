@@ -18,6 +18,7 @@ from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
 from core.world_state import WorldStateTracker
 from core.targeting import read_targeted_block, TargetPlacementVerifier
+from core.speed_telly import build_plan
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -32,7 +33,7 @@ DEFAULTS = {"block_count": 20, "sweep_pixels": 26, "sweep_seconds": 0.72,
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("Auto Telly Bridge — External Controller")
+        root.title("Speed Telly Bridge — Windows Controller")
         root.geometry("600x800")
         root.minsize(560, 720)
         root.configure(bg="#10151d")
@@ -77,7 +78,7 @@ class App:
         box.pack(fill="both", expand=True)
         header = tk.Frame(box, bg="#090a10")
         header.pack(fill="x", pady=(0, 12))
-        tk.Label(header, text="AUTO TELLY", bg="#090a10", fg="#ffffff", font=("Segoe UI", 18, "bold")).pack(side="left")
+        tk.Label(header, text="SPEED TELLY", bg="#090a10", fg="#ffffff", font=("Segoe UI", 18, "bold")).pack(side="left")
         tk.Label(header, text=" BRIDGE", bg="#090a10", fg="#9d80ff", font=("Segoe UI", 18, "bold")).pack(side="left")
         tk.Label(header, text="Windows controller", bg="#090a10", fg="#aaa8c4", font=("Segoe UI", 9)).pack(side="right", anchor="s")
 
@@ -112,6 +113,9 @@ class App:
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
         self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
         self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
+        self.speed_pattern = tk.StringVar(value="flat4")
+        self.speed_direction = tk.StringVar(value="north")
+        self.speed_plan_status = tk.StringVar(value="Speed Telly: aim at the starting ledge block with F3 enabled, then preview a pattern.")
 
         ttk.Label(auto, text="Auto clicker [bind: none]").pack(anchor="w", pady=(2, 5))
         ttk.Label(auto, text="Right clicker [bind: none]").pack(anchor="w")
@@ -148,6 +152,18 @@ class App:
         ttk.Spinbox(utility, textvariable=self.fall_blocks, from_=.5, to=5.0, increment=.25, width=9, command=self.update_plan).pack(anchor="w")
         ttk.Button(utility, text="Calculate block plan", command=self.update_plan).pack(fill="x", pady=(10, 6))
         ttk.Label(utility, textvariable=self.plan_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Separator(utility).pack(fill="x", pady=10)
+        ttk.Label(utility, text="SPEED TELLY 1.7.13 PATTERN", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(utility, text="Placement pattern").pack(anchor="w", pady=(5, 0))
+        ttk.Combobox(utility, textvariable=self.speed_pattern, state="readonly",
+                     values=("flat4", "speed5", "flat_speed5", "recovery4")).pack(fill="x")
+        ttk.Label(utility, text="Bridge direction (outward)").pack(anchor="w", pady=(5, 0))
+        ttk.Combobox(utility, textvariable=self.speed_direction, state="readonly",
+                     values=("north", "south", "east", "west")).pack(fill="x")
+        ttk.Button(utility, text="Preview Speed Telly placement sequence",
+                   command=self.preview_speed_telly).pack(fill="x", pady=(7, 4))
+        ttk.Label(utility, textvariable=self.speed_plan_status, style="Sub.TLabel",
+                  wraplength=490).pack(anchor="w")
         ttk.Label(utility, text="Estimate only: not live fall detection or verified placement.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(8, 0))
 
         self.forward_confirm = tk.BooleanVar(value=False)
@@ -192,6 +208,31 @@ class App:
             self.interval.set(1.0 / max(1.0, float(self.cps.get())))
         except (ValueError, tk.TclError, ZeroDivisionError):
             pass
+
+
+    def preview_speed_telly(self):
+        if not self.track_f3_position.get():
+            messagebox.showwarning("Speed Telly", "Enable F3 target tracking first.")
+            return
+        self.speed_plan_status.set("Speed Telly: reading F3 target…")
+        def worker():
+            try:
+                frame = capture_game_frame()
+                world, _ = read_targeted_block(frame)
+                target = world["target"]
+                ledge = (int(target["x"]), int(target["y"]), int(target["z"]))
+                plan = build_plan(ledge, self.speed_direction.get(), self.speed_pattern.get())
+                lines = [f"Start ledge: {ledge} | direction: {self.speed_direction.get()}"]
+                for index, face in enumerate(plan, 1):
+                    lines.append(f"{index}. aim at {face.anchor} face {face.face} -> place at {face.destination}")
+                message = "\n".join(lines)
+            except Exception as exc:
+                message = f"Speed Telly preview unavailable: {exc}"
+            try:
+                self.root.after(0, lambda: self.speed_plan_status.set(message))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, daemon=True, name="SpeedTellyPlanPreview").start()
 
     def update_plan(self):
         try:
