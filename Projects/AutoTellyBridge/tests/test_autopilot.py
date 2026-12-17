@@ -152,3 +152,31 @@ def test_landing_guard_discards_stale_motion_samples(monkeypatch):
     monkeypatch.setattr("core.autopilot.time.perf_counter", advance_clock)
     assert pilot._wait_for_landing() is False
     assert observed == [(None, None, None, 0)]
+
+
+def test_pilot_config_rejects_out_of_range_input_values():
+    import pytest
+
+    with pytest.raises(ValueError, match="jump_ms"):
+        PilotConfig(hwnd=1, jump_ms=5000)
+    with pytest.raises(ValueError, match="blocks_per_burst"):
+        PilotConfig(hwnd=1, blocks_per_burst=0)
+    with pytest.raises(ValueError, match="turn_180_counts"):
+        PilotConfig(hwnd=1, turn_180_counts=-1)
+
+
+def test_pilot_config_rejects_non_finite_landing_thresholds():
+    import math
+    import pytest
+
+    with pytest.raises(ValueError, match="landing_position_tolerance"):
+        PilotConfig(hwnd=1, landing_position_tolerance=math.nan)
+    with pytest.raises(ValueError, match="landing_velocity_limit"):
+        PilotConfig(hwnd=1, landing_velocity_limit=math.inf)
+
+
+def test_pilot_config_rejects_boolean_integer_values():
+    import pytest
+
+    with pytest.raises(ValueError, match="cycles"):
+        PilotConfig(hwnd=1, cycles=True)
