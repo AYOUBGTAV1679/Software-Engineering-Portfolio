@@ -12,6 +12,7 @@ import time
 
 from . import win_input as inp
 from .camera_motion import relative_steps
+from .recovery import RecoveryMonitor
 from .vision import capture_game_frame, read_f3_coordinates, estimate_vertical_velocity
 
 
@@ -182,66 +183,47 @@ class ExternalTellyPilot:
             self.stop_event.wait(min(0.015, max(0.0, end - time.perf_counter())))
         return self._guard()
 
-    def _wait_for_landing(self):
-        """Require descent followed by several near-stationary F3 samples.
+\n\n    def _wait_for_landing(self):
+        """Require an observed descent followed by a sustained stable-Y trend.
 
-        A quiet jump apex is not accepted as a landing: downward motion must
-        have been observed first. If the window expires, the caller stops or
-        attempts the one-shot clutch rather than starting another cycle.
+        OCR observations remain heuristic. This gate prevents another bridge
+        cycle from starting merely because the player is near the jump apex.
         """
-        self._set_phase("landing_check", "Checking for descent and a stable landing; next cycle is locked.")
-        self._saw_descent = False
-        # Do not let stale motion samples from the previous movement phase
-        # count as descent or trigger a clutch in this landing-check window.
-        # The gate must establish its own fresh sequence of F3 observations.
-        self._previous_y = None
-        self._previous_t = None
-        self._last_velocity = None
-        self._fall_samples = 0
-        stable_samples = []
-        required_stable = max(3, self.cfg.landing_stable_samples)
-        deadline = time.perf_counter() + max(0.8, self.cfg.landing_timeout_ms / 1000.0)
+        self._set_phase("landing_check", "Monitoring descent and stable landing trend; next cycle locked.")
+        monitor = RecoveryMonitor(
+            fall_threshold=self.cfg.fall_velocity_threshold,
+            landing_velocity_limit=self.cfg.landing_velocity_limit,
+            stable_samples=max(3, self.cfg.landing_stable_samples),
+            stable_duration=0.45,
+            position_tolerance=self.cfg.landing_position_tolerance,
+        )
+        deadline = time.perf_counter() + self.cfg.landing_timeout_ms / 1000.0
         next_sample = 0.0
         while time.perf_counter() < deadline and self._guard():
             now = time.perf_counter()
             if now >= next_sample:
                 next_sample = now + 0.13
-                if self._sample_fall():
+                try:
+                    frame = capture_game_frame(self.cfg.hwnd)
+                    position = read_f3_coordinates(frame)
+                    observation = monitor.observe(float(position["y"]), now)
+                except Exception as exc:
+                    self.stop_event.set()
+                    self._status(f"Landing verification lost; stopping safely: {exc}")
+                    return False
+                if observation.fall_detected:
+                    self._status("Falling trend detected during landing check; one bounded recovery attempt.")
                     self._emergency_clutch()
                     return False
-                if self.stop_event.is_set():
-                    return False
-                velocity = self._last_velocity
-                if velocity is not None and velocity < -1.0:
-                    self._saw_descent = True
-                if (self._saw_descent and velocity is not None
-                        and abs(velocity) <= abs(self.cfg.landing_velocity_limit)
-                        and self._previous_y is not None):
-                    stable_samples.append((now, self._previous_y))
-                    if len(stable_samples) > required_stable:
-                        stable_samples.pop(0)
-                    stable_duration = (stable_samples[-1][0] - stable_samples[0][0]
-                                       if len(stable_samples) >= required_stable else 0.0)
-                    stable_positions = [sample[1] for sample in stable_samples]
-                    if (len(stable_samples) >= required_stable
-                            and stable_duration >= 0.45
-                            and max(stable_positions) - min(stable_positions)
-                            <= abs(self.cfg.landing_position_tolerance)):
-                        self._set_phase("landed", "Stable descent-to-position trend detected; next cycle may begin.")
-                        return True
-                else:
-                    stable_samples.clear()
+                if observation.landed_trend:
+                    self._set_phase("landed", "Stable post-descent F3 trend detected; verify position in-game.")
+                    return True
             self.stop_event.wait(0.02)
         if not self.stop_event.is_set():
-            if self._saw_descent and (self._last_velocity is None or self._last_velocity < -1.0):
-                self._status("Landing not confirmed and descent continues: attempting one emergency clutch.")
-                self._emergency_clutch()
-            else:
-                self.stop_event.set()
-                self._status("Landing not confirmed: stopping without starting another cycle.")
+            self.stop_event.set()
+            self._status("Landing trend not confirmed before timeout; stopped without starting another cycle.")
         return False
-
-    def _emergency_clutch(self):
+\n    def _emergency_clutch(self):
         if self._clutch_used or self.stop_event.is_set():
             self.stop_event.set()
             return
