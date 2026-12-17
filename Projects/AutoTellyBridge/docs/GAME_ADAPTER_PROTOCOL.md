@@ -96,6 +96,6 @@ the GUI and no game-side adapter is supplied.
 `core/speed_telly_runtime.py` consumes validated snapshots from the loopback
 transport, maps the authoritative movement/placement fields into the
 upstream-derived `SpeedTellyComponent`, and emits `EngineFrame` values to a
-callback. A protocol/tick error stops the engine path. The callback executes
+callback. The component independently validates finite numeric observations, boolean state flags, consecutive ticks and exact 400-sample cadence. A protocol/tick/sample error stops the engine path fail-closed. The callback executes
 on the transport worker thread and must marshal UI work to the UI thread.
 This does not yet send movement or placement actions into Minecraft.
