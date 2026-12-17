@@ -42,9 +42,16 @@ The `core/world_state.py` module parses Minecraft Java F3 XYZ/Facing text and ca
 
 To measure distance to a specific destination/edge in true block coordinates, its world XYZ must also be known. The player XYZ alone cannot reveal the world coordinates of an arbitrary screen edge. The current desktop-only build does not yet read a block's world coordinate from a raycast.
 
+
+## F3 target-based placement check (experimental)
+
+The MISC tab now has an optional target placement verifier. With F3 enabled, aim at the support block face, enter an optional expected block ID (for example `minecraft:stone`), and press **Arm verifier from current F3 target**. The verifier predicts the adjacent coordinate from the F3 target face. After placing a block, keep the crosshair on the newly placed block; two consecutive OCR observations of a non-air targeted block at that exact coordinate are required before it reports `target_block_confirmed`.
+
+This is stronger evidence than a click counter or inventory decrease, but it is still not equivalent to reading the game's authoritative world state. OCR errors, a moved crosshair, slabs/stairs, placement rules, and version-specific F3 layouts can prevent confirmation or cause a false reading. The verifier never triggers a placement click and never claims success when the target coordinate or block ID does not match. If the F3 layout does not expose a targeted block face/coordinate, the feature remains unavailable.
+
 ## Automatic placement verification status
 
-Automatic placement is **not implemented yet**. A right-click counter is not proof that a block was placed. A reliable cross-version verifier needs a trustworthy game-state signal (for example, selected-stack count change in Survival plus a stable target-block change check). Screen pixels alone can be ambiguous, and Creative mode does not decrement the stack. Do not treat click counts as placed blocks.
+Automatic placement is **not fully implemented**. The new optional verifier can confirm a target-block raycast after a manually initiated placement under the conditions above, but the automated Telly sequence still does not use this signal to decide when to place the next block. A right-click counter is not proof that a block was placed. A reliable cross-version verifier needs a trustworthy game-state signal (for example, selected-stack count change in Survival plus a stable target-block change check). Screen pixels alone can be ambiguous, and Creative mode does not decrement the stack. Do not treat click counts as placed blocks.
 
 ## Targeted block coordinates and placement evidence
 
