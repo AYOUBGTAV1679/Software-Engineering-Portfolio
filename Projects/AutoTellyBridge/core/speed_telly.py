@@ -61,7 +61,7 @@ def build_plan(ledge: Vec3i, outward: str, pattern: str = "flat4",
             PlacementFace(first, "up"),
             PlacementFace(add(first, (0, 1, 0)), outward),
             PlacementFace(add(add(first, (0, 1, 0)), d), outward),
-            PlacementFace(add(first, d), "up"),
+            PlacementFace(add(add(first, d), (0, 1, 0)), "up"),
         ]
     if pattern == "flat_speed5":
         first, second = p(1), p(2)
