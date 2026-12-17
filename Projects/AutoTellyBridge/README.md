@@ -9,12 +9,11 @@ Uses the project's built-in timed Telly practice controller and the existing bri
 
 ### 2. Speed Telly (original in-game mod)
 Forwards the documented controls to the original Speed Telly 1.7.13 mod installed in Minecraft:
-- **Start (F7):** holds the mod's main **B** key while the selected mode is active.
-- **Toggle chained flats (N):** holds/releases **N**.
-- **Queue speed (V):** taps **V** once. The upstream mod documents this for use after a qualifying landing.
-- **Pause (F8) / Stop (F9):** releases held keys. Stop also stops the normal controller.
+- Desktop actions (Start, Pause, Stop, Toggle Flats, Queue Speed) have editable shortcuts in **MISC → Configure key bindings**.
+- The forwarded in-game mod keys (main **B**, chained flats **N**, queued speed **V**) can also be changed there to match the Minecraft Controls screen.
+- Queue Speed sends its configured key once; the upstream mod documents it for use after a qualifying landing.
 
-In this mode, the upstream Minecraft mod—not this Windows app—performs the actual camera movement, jumping, block placement, landing offsets, and recovery. The app is a desktop key-control bridge, not a Python reimplementation of the original algorithm. Configure the mod's key bindings to B/N/V if you changed them.
+In this mode, the upstream Minecraft mod—not this Windows app—performs the actual camera movement, jumping, block placement, landing offsets, and recovery. The app is a desktop key-control bridge, not a Python reimplementation of the original algorithm. The desktop shortcut settings are saved locally in `%APPDATA%\\AutoTellyBridge\\settings.json` on Windows.
 
 ## Required Minecraft compatibility for Speed Telly 1.7.13
 
