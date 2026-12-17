@@ -13,7 +13,7 @@ from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window
-from core.vision import analyze_game_view, VisionUnavailable
+from core.vision import analyze_game_view, VisionUnavailable\nfrom core.planner import GuidedBridgeSession
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -38,7 +38,7 @@ class App:
                 self.values.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             pass
-        self.engine = BridgeEngine(self.on_status)
+        self.engine = BridgeEngine(self.on_status)\n        self.guided_session = None
         self._build_ui()
         self._poll_hotkeys()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -109,7 +109,34 @@ class App:
             value="Vision: not analyzed — analysis is experimental and read-only")
         ttk.Label(box, textvariable=self.vision_status, style="Sub.TLabel",
                   wraplength=560).pack(anchor="w", pady=(2, 6))
-        ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
+        guided = ttk.LabelFrame(box, text="Guided destination tracker (manual confirmation)", padding=10)
+        guided.pack(fill="x", pady=(8, 0))
+        self.target_blocks = tk.IntVar(value=20)
+        self.forward_confirm = tk.BooleanVar(value=False)
+        self.safe_world_confirm = tk.BooleanVar(value=False)
+        self.guided_status = tk.StringVar(value="Guided session: not started")
+        row = ttk.Frame(guided)
+        row.pack(fill="x")
+        ttk.Label(row, text="Destination length (blocks)").pack(side="left")
+        ttk.Spinbox(row, textvariable=self.target_blocks, from_=1, to=256,
+                    width=7).pack(side="right")
+        ttk.Checkbutton(guided, text="I confirmed the forward direction",
+                        variable=self.forward_confirm).pack(anchor="w")
+        ttk.Checkbutton(guided, text="I am in a world where automation is permitted",
+                        variable=self.safe_world_confirm).pack(anchor="w")
+        buttons = ttk.Frame(guided)
+        buttons.pack(fill="x", pady=(6, 4))
+        ttk.Button(buttons, text="Calibrate", command=self.guided_calibrate).pack(
+            side="left", expand=True, fill="x", padx=(0, 3))
+        ttk.Button(buttons, text="Check edge", command=self.guided_edge).pack(
+            side="left", expand=True, fill="x", padx=3)
+        ttk.Button(buttons, text="Confirm block", command=self.guided_block).pack(
+            side="left", expand=True, fill="x", padx=3)
+        ttk.Button(buttons, text="Abort", command=self.guided_abort).pack(
+            side="left", expand=True, fill="x", padx=(3, 0))
+        ttk.Label(guided, textvariable=self.guided_status, style="Sub.TLabel",
+                  wraplength=550).pack(anchor="w")
+\n        ttk.Button(box, text="Save settings", command=self.save).pack(anchor="e")
 
         note = ("Prototype only: timed input, not a vision-guided Telly solver. "
                 "It cannot detect the destination, recognize platform edges, or verify "
@@ -168,6 +195,59 @@ class App:
                 pass
         threading.Thread(target=worker, daemon=True,
                          name="MinecraftScreenObserver").start()
+
+    def guided_calibrate(self):
+        try:
+            self.guided_session = GuidedBridgeSession(int(self.target_blocks.get()))
+            snapshot = self.guided_session.calibrate(
+                forward_key_confirmed=bool(self.forward_confirm.get()),
+                safe_world_confirmed=bool(self.safe_world_confirm.get()))
+            self.guided_status.set(
+                f"Guided session: {snapshot.phase.value} · "
+                f"{snapshot.confirmed_blocks}/{snapshot.target_blocks} · {snapshot.message}")
+        except Exception as exc:
+            messagebox.showwarning("Guided session", str(exc))
+
+    def guided_edge(self):
+        try:
+            if self.guided_session is None:
+                raise RuntimeError("Calibrate the guided session first")
+            snapshot = self.guided_session.begin_edge_check()
+            self.guided_status.set(
+                f"Guided session: {snapshot.phase.value} · {snapshot.message}")
+            messagebox.showinfo(
+                "Visual safety check",
+                "Stop in Minecraft and inspect the platform edge yourself. "
+                "The current vision detector is experimental and cannot confirm a real block edge.")
+        except Exception as exc:
+            messagebox.showwarning("Guided session", str(exc))
+
+    def guided_block(self):
+        try:
+            if self.guided_session is None:
+                raise RuntimeError("Calibrate the guided session first")
+            if self.guided_session.phase.value == "edge_check":
+                snapshot = self.guided_session.confirm_edge(visually_confirmed=True)
+                self.guided_status.set(
+                    f"Guided session: {snapshot.phase.value} · {snapshot.message}")
+                messagebox.showinfo(
+                    "Edge confirmation",
+                    "Edge confirmation recorded. Place one block manually, then press "
+                    "Confirm block again to record that placement.")
+                return
+            snapshot = self.guided_session.confirm_block_placed(visually_confirmed=True)
+            self.guided_status.set(
+                f"Guided session: {snapshot.phase.value} · "
+                f"{snapshot.confirmed_blocks}/{snapshot.target_blocks} confirmed · "
+                f"{snapshot.remaining_blocks} remaining · {snapshot.message}")
+        except Exception as exc:
+            messagebox.showwarning("Guided session", str(exc))
+
+    def guided_abort(self):
+        if self.guided_session is not None:
+            snapshot = self.guided_session.abort()
+            self.guided_status.set(f"Guided session: {snapshot.phase.value} · {snapshot.message}")
+        self.engine.stop()
 
     def pause(self):
         self.engine.pause()
