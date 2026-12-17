@@ -193,7 +193,7 @@ class TurnKeys:
         self.timing_offset = int(samples)
 
     def begin(self, now, to_placement, current_angle):
-        self.sector = max(0, min(4, int(round(current_angle / 45))))
+        self.sector = max(0, min(4, int((current_angle / 45) + 0.5)))  # Java Math.round semantics
         self.direction = 1 if to_placement else -1
         self._schedule(now)
 
