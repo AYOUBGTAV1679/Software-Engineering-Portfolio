@@ -129,18 +129,27 @@ def read_f3_coordinates(frame):
         raise VisionUnavailable("Could not read XYZ. Enable Minecraft F3 debug overlay and keep it visible.")
     return coords
 
-def capture_game_frame():
+def capture_game_frame(hwnd=None):
+    """Capture the connected Minecraft client area, even when the controller has focus.
+
+    The HWND comes from normal window enumeration. This does not read game
+    memory or inject code; the game window must remain visible.
+    """
     try:
         import mss,numpy as np
     except ImportError as exc:
         raise VisionUnavailable("Install the vision dependencies from requirements.txt.") from exc
-    from .win_input import minecraft_window_info, minecraft_is_foreground
-    if not minecraft_is_foreground(): raise VisionUnavailable("Connect Minecraft and keep its game window in the foreground.")
-    info = minecraft_window_info()
-    if not info: raise VisionUnavailable("No active Minecraft window was detected.")
-    hwnd = info["hwnd"]
+    from .win_input import minecraft_window_info, minecraft_is_foreground, user32
     import ctypes
-    user32 = ctypes.windll.user32
+    if hwnd is None:
+        if not minecraft_is_foreground():
+            raise VisionUnavailable("Connect Minecraft first; no connected window handle is available.")
+        info = minecraft_window_info()
+        if not info:
+            raise VisionUnavailable("No active Minecraft window was detected.")
+        hwnd = info["hwnd"]
+    if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+        raise VisionUnavailable("The connected Minecraft window was closed or is no longer visible. Reconnect.")
     user32.GetClientRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
     user32.GetClientRect.restype = ctypes.wintypes.BOOL
     user32.ClientToScreen.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.POINT)]
