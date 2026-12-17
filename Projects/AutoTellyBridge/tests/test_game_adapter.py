@@ -107,6 +107,29 @@ class AdapterContractTests(unittest.TestCase):
         with self.assertRaises(AdapterProtocolError):
             MinecraftSnapshot.from_payload(data)
 
+
+    def test_rejects_non_string_target_face(self):
+        data = payload()
+        data["target"]["face"] = ["UP"]
+        with self.assertRaises(AdapterProtocolError):
+            MinecraftSnapshot.from_payload(data)
+
+    def test_malformed_snapshot_stops_adapter_session(self):
+        session = AdapterSession("1.8.9")
+        data = payload()
+        data["target"]["face"] = []
+        with self.assertRaises(AdapterProtocolError):
+            session.accept(data)
+        self.assertFalse(session.active)
+
+    def test_non_finite_player_values_stop_adapter_session(self):
+        session = AdapterSession("1.8.9")
+        data = payload()
+        data["player"]["velocity"][1] = float("inf")
+        with self.assertRaises(AdapterProtocolError):
+            session.accept(data)
+        self.assertFalse(session.active)
+
     def test_version_change_stops_session(self):
         session = AdapterSession("1.8.9")
         data = payload()
