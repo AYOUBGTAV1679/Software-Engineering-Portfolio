@@ -339,7 +339,7 @@ class App:
         self.vision_status.set("Vision: capturing and analyzing screen…")
         def worker():
             try:
-                result = analyze_game_view()
+                result = analyze_game_view(self.connected_hwnd)
                 message = "Vision: " + result["message"]
             except VisionUnavailable as exc:
                 message = "Vision: " + str(exc)
