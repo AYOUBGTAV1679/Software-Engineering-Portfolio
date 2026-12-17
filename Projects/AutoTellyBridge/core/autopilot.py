@@ -162,6 +162,8 @@ class ExternalTellyPilot:
                 inp.key_up(inp.VK_S)
                 if self.stop_event.is_set():
                     break
+                # Restore the original pitch before restoring yaw.
+                inp.mouse_move_relative(0, -cfg.pitch_down_counts)
                 self._status("Returning camera to forward direction.")
                 inp.mouse_move_relative(-cfg.turn_180_counts, 0)
                 if not self._wait(180):
