@@ -1,0 +1,74 @@
+# Minecraft adapter contract (protocol v1)
+
+This is the boundary between a version-specific Minecraft integration and AutoTellyBridge. It is a contract and validator, **not an installed Minecraft mod or live data source**.
+
+Each authoritative game-tick snapshot must provide protocol/game version, consecutive tick and sub-tick sample clock (400 samples per tick); player XYZ and full XYZ velocity; grounded/sprinting flags; actual bounding box; camera yaw/pitch; world support block and below-bridge state; actual raycast block/face/hit point; and placement attempted/accepted/support state.
+
+Example payload:
+
+```json
+{
+  "protocol_version": 1,
+  "game_version": "1.8.9",
+  "tick": 120,
+  "sample": 48000,
+  "player": {
+    "position": [
+      0.5,
+      64,
+      0.5
+    ],
+    "velocity": [
+      0.1,
+      0,
+      0
+    ],
+    "grounded": true,
+    "sprinting": true,
+    "bounding_box": [
+      0.2,
+      64,
+      0.2,
+      0.8,
+      65.8,
+      0.8
+    ],
+    "camera_yaw": 90,
+    "camera_pitch": 20
+  },
+  "world": {
+    "support_block": [
+      0,
+      63,
+      0
+    ],
+    "below_bridge": false
+  },
+  "target": {
+    "block": [
+      1,
+      63,
+      0
+    ],
+    "face": "UP",
+    "hit": [
+      1.5,
+      64,
+      0.5
+    ]
+  },
+  "placement": {
+    "attempted": false,
+    "accepted": false,
+    "support_below": false
+  }
+}
+```
+
+`core/game_adapter.py` validates types, finite values, bounding-box ordering, raycast consistency, placement truth, supported source versions, consecutive ticks and advancing samples. A gap/regression stops the session; callers must resynchronize rather than continue with drift.
+
+Reviewed upstream Speed Telly source versions: 1.8.9 (Forge) and 1.21.11 (Fabric). This is source compatibility only; it does not imply a particular Lunar Client build accepts custom mods.
+
+Still required before live use: a version-specific in-game adapter that collects these values from supported Minecraft APIs and dispatches movement/camera/placement actions at the matching tick/sample rate. No such adapter or transport is included. OCR/screenshots cannot supply collision geometry, raycast truth or placement confirmation. Do not claim gameplay completion until the adapter and private/offline runtime tests exist.
+
+The adapter must not use process-memory reads, injection or anti-cheat bypass.
