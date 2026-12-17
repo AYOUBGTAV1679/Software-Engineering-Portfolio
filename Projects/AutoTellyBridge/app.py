@@ -19,6 +19,7 @@ from core.planner import estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
 from core.world_state import WorldStateTracker
 from core.targeting import TargetPlacementVerifier
+from core.keybindings import Keybindings, DEFAULT_BINDINGS, KEY_NAMES, binding_conflicts
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -50,6 +51,7 @@ class App:
         self.world_state_tracker = WorldStateTracker(fall_speed_threshold=3.0, required_samples=2)
         self.placement_verifier = TargetPlacementVerifier(required_samples=2)
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
+        self.keybindings = Keybindings(self.values.get('keybindings'))
         self.distance_point_a = tk.DoubleVar(value=2.0)
         self.distance_point_b = tk.DoubleVar(value=6.0)
         self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
@@ -57,6 +59,9 @@ class App:
         self.track_f3_position = tk.BooleanVar(value=False)
         self.manual_face_confirm = tk.BooleanVar(value=False)
         self.connection_status = tk.StringVar(value="Minecraft: not connected")
+        self.mode = tk.StringVar(value="Telly Bridge")
+        self.speed_mod_status = tk.StringVar(value="Speed Telly Mod: stopped · requires compatible upstream mod.")
+        self.expected_block_id = tk.StringVar(value=self.values.get("expected_block_id", ""))
         self.connected_hwnd = None
         self._build_ui()
         self._poll_hotkeys()
@@ -132,10 +137,7 @@ class App:
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
         self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
         self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
-        self.mode = tk.StringVar(value="Telly Bridge")
-        self.speed_mod_status = tk.StringVar(value="Speed Telly Mod: stopped · requires compatible upstream mod.")
-
-        ttk.Label(auto, text="Auto clicker [bind: none]").pack(anchor="w", pady=(2, 5))
+        ttk.Label(auto, text="Auto clicker [bind: configurable]").pack(anchor="w", pady=(2, 5))
         ttk.Label(auto, text="Right clicker [bind: none]").pack(anchor="w")
         ttk.Label(auto, text="Placement rate (CPS)").pack(anchor="w", pady=(9, 0))
         cpsrow = ttk.Frame(auto)
@@ -203,7 +205,8 @@ class App:
         ttk.Button(calrow2, text="Capture B", command=lambda: self.capture_distance_point("b")).pack(side="left", padx=4)
         ttk.Label(misc, textvariable=self.distance_status, style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(5, 0))
         ttk.Label(misc, text="Calibrated estimate only: requires two manually measured distances to the SAME visible edge, fixed FOV/pitch, level ground and unchanged resolution. Not a world-coordinate measurement.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(4, 0))
-        ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
+        ttk.Button(misc, text="Configure key bindings", command=self.configure_keybindings).pack(fill="x", pady=(12, 4))
+        ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(4, 0))
 
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
                 "Requires mouse calibration; it cannot detect the void or verify blocks. Use a private creative world.")
@@ -264,7 +267,9 @@ class App:
                     "pitch_pixels": int(self.pitch_pixels.get()),
                     "jump_ms": int(self.jump_ms.get()),
                     "telly_blocks": int(self.blocks_per_turn.get()),
-                    "edge_distance_calibration": self.distance_calibrator.to_dict()}
+                    "edge_distance_calibration": self.distance_calibrator.to_dict(),
+                    "expected_block_id": self.expected_block_id.get().strip(),
+                    "keybindings": self.keybindings.to_dict()}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
@@ -341,7 +346,7 @@ class App:
         self.speed_mod_status.set("Chained flats N held." if active else "Chained flats N released.")
 
     def queue_speed(self):
-        if self.mode.get() != "speed":
+        if self.mode.get() != "Speed Telly":
             messagebox.showinfo("Speed Telly", "Select Speed Telly mode first.")
             return
         if not self.connected_hwnd or not connect_minecraft_window(self.connected_hwnd):
@@ -376,7 +381,10 @@ class App:
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            for vk, callback in ((0x76, self.start), (0x77, self.pause), (0x78, self.stop)):
+            callbacks = {"start": self.start, "pause": self.pause, "stop": self.stop,
+                         "toggle_flats": self.toggle_speed_flats, "queue_speed": self.queue_speed}
+            for action, callback in callbacks.items():
+                vk = self.keybindings.vk(action)
                 down = bool(user32.GetAsyncKeyState(vk) & 0x8000)
                 previous = getattr(self, f"_k{vk}", False)
                 if down and not previous:
@@ -385,6 +393,39 @@ class App:
         except Exception:
             pass
         self.root.after(50, self._poll_hotkeys)
+
+
+    def configure_keybindings(self):
+        win = tk.Toplevel(self.root)
+        win.title("Key bindings")
+        win.configure(bg="#10151d")
+        win.transient(self.root)
+        win.grab_set()
+        ttk.Label(win, text="Choose a unique key for each action. Changes are saved with settings.").pack(anchor="w", padx=12, pady=(12, 8))
+        labels = {"start":"Start / Resume", "pause":"Pause", "stop":"Emergency Stop",
+                  "toggle_flats":"Speed Telly chained flats", "queue_speed":"Speed Telly queue speed"}
+        variables = {}
+        grid = ttk.Frame(win, padding=12)
+        grid.pack(fill="both", expand=True)
+        for row, (action, label) in enumerate(labels.items()):
+            ttk.Label(grid, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=5)
+            value = tk.StringVar(value=self.keybindings.name(action))
+            variables[action] = value
+            ttk.Combobox(grid, textvariable=value, state="readonly", values=KEY_NAMES, width=12).grid(row=row, column=1, sticky="ew", pady=5)
+        grid.columnconfigure(1, weight=1)
+        def apply():
+            candidate = {action: value.get() for action, value in variables.items()}
+            conflicts = binding_conflicts(candidate)
+            if conflicts:
+                messagebox.showerror("Key conflict", "Choose a different key for each action: " + ", ".join(conflicts), parent=win)
+                return
+            self.keybindings = Keybindings(candidate)
+            self.save()
+            win.destroy()
+        buttons = ttk.Frame(win, padding=12)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Save bindings", command=apply).pack(side="right")
+        ttk.Button(buttons, text="Defaults", command=lambda: [variables[a].set(DEFAULT_BINDINGS[a]) for a in variables]).pack(side="left")
 
     def close(self):
         self.engine.stop()
