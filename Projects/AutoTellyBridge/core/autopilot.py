@@ -11,6 +11,7 @@ import threading
 import time
 
 from . import win_input as inp
+from .camera_motion import relative_steps
 from .vision import capture_game_frame, read_f3_coordinates, estimate_vertical_velocity
 
 
@@ -114,27 +115,20 @@ class ExternalTellyPilot:
         return True
 
     def _move_camera_smooth(self, dx, dy=0):
-        """Move the camera along a deterministic eased path for smoother control.
+        """Move the camera with deterministic, jerk-limited comfort interpolation.
 
-        This is a comfort/precision profile, not anti-cheat concealment. It uses
-        fixed timing and fixed interpolation; it does not add random humanization.
+        This improves visual smoothness and precision only. It does not imitate
+        human input, randomize timing, or conceal automation from anti-cheat.
         """
         steps = self.cfg.camera_smooth_steps
         duration = self.cfg.camera_move_duration_ms / 1000.0
-        sent_x = sent_y = 0
         started = time.perf_counter()
-        for index in range(1, steps + 1):
+        for index, (step_x, step_y) in enumerate(relative_steps(dx, dy, steps), start=1):
             if not self._guard():
                 return False
-            t = index / steps
-            eased = t * t * (3.0 - 2.0 * t)
-            target_x = round(dx * eased)
-            target_y = round(dy * eased)
-            step_x, step_y = target_x - sent_x, target_y - sent_y
             if step_x or step_y:
                 inp.mouse_move_relative(step_x, step_y)
-                sent_x, sent_y = target_x, target_y
-            remaining = started + duration * t - time.perf_counter()
+            remaining = started + duration * (index / steps) - time.perf_counter()
             if remaining > 0 and self.stop_event.wait(remaining):
                 inp.release_all()
                 return False
