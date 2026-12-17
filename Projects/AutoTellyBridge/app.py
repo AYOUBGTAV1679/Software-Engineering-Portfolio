@@ -17,7 +17,7 @@ from core.vision import analyze_game_view, capture_game_frame, EdgeMotionTracker
 from core.planner import GuidedBridgeSession, estimate_telly_plan
 from core.distance import EdgeDistanceCalibrator
 from core.world_state import WorldStateTracker
-from core.targeting import read_targeted_block
+from core.targeting import read_targeted_block, TargetPlacementVerifier
 
 if os.name == "nt":
     DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AutoTellyBridge"
@@ -46,6 +46,8 @@ class App:
         self.guided_session = None
         self.edge_tracker = EdgeMotionTracker()
         self.world_state_tracker = WorldStateTracker(fall_speed_threshold=3.0, required_samples=2)
+        self.placement_verifier = TargetPlacementVerifier(required_samples=2)
+        self.expected_block_id = tk.StringVar(value='')
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
         self.distance_point_a = tk.DoubleVar(value=2.0)
         self.distance_point_b = tk.DoubleVar(value=6.0)
@@ -162,6 +164,10 @@ class App:
         ttk.Label(misc, textvariable=self.vision_status, style="Sub.TLabel", wraplength=490).pack(anchor="w")
         ttk.Checkbutton(misc, text="Read player XYZ from F3 overlay (optional Tesseract OCR)", variable=self.track_f3_position).pack(anchor="w", pady=(6, 0))
         ttk.Label(misc, text="Enable F3 in Minecraft. XYZ tracking estimates vertical speed from successive readings. Install Tesseract OCR and Python pytesseract for this option.", style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Label(misc, text="PLACEMENT CHECK (keep the crosshair on the newly placed block)", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 2))
+        ttk.Entry(misc, textvariable=self.expected_block_id).pack(fill="x")
+        ttk.Label(misc, text="Optional expected block ID, e.g. minecraft:stone. Leave blank to accept any non-air block at the predicted coordinate.", style="Sub.TLabel", wraplength=490).pack(anchor="w")
+        ttk.Button(misc, text="Arm verifier from current F3 target", command=self.arm_placement_verifier).pack(fill="x", pady=(4, 0))
         ttk.Label(misc, text="EDGE DISTANCE CALIBRATION (same flat platform, same FOV/camera pitch)", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
         calrow = ttk.Frame(misc); calrow.pack(fill="x")
         ttk.Label(calrow, text="Point A: known blocks").pack(side="left")
@@ -310,6 +316,29 @@ class App:
         self.edge_tracker.reset()
         self.vision_status.set("Vision: live tracking stopped.")
 
+
+    def arm_placement_verifier(self):
+        if not self.track_f3_position.get():
+            messagebox.showwarning("Placement verifier", "Enable F3 tracking first, then keep the crosshair on the support block face.")
+            return
+        expected_id = self.expected_block_id.get().strip() or None
+        self.vision_status.set("Placement verifier: reading support block…")
+        def worker():
+            try:
+                frame = capture_game_frame()
+                world, _ = read_targeted_block(frame)
+                plan = self.placement_verifier.arm(world["target"], expected_id)
+                message = (f"Placement verifier ARMED: expected adjacent block at "
+                           f"{plan['expected_xyz']}. Place one block, then keep the crosshair on it "
+                           f"until two matching F3 readings confirm it.")
+            except Exception as exc:
+                message = f"Placement verifier unavailable: {exc}"
+            try:
+                self.root.after(0, lambda: self.vision_status.set(message))
+            except tk.TclError:
+                pass
+        threading.Thread(target=worker, daemon=True, name="PlacementVerifierArm").start()
+
     def _edge_monitor_tick(self):
         if not self.edge_monitor_running:
             return
@@ -324,13 +353,17 @@ class App:
                     fall = self.world_state_tracker.update(world['player'])
                     target = world['target']
                     dist = world['distance']
+                    placement_text = ""
+                    if self.placement_verifier.expected is not None:
+                        placement = self.placement_verifier.observe(target)
+                        placement_text = f" | placement check: {placement['status']} ({placement.get('matching_samples', 0)}/{placement.get('required_samples', 2)})"
                     player_text = (f" | Player XYZ {world['player']} | "
                                    f"Target {target['x']},{target['y']},{target['z']} "
                                    f"{target.get('block_id') or ''} | "
                                    f"distance {dist['distance_3d_blocks']:.2f} blocks "
                                    f"(horizontal {dist['horizontal_blocks']:.2f}) | "
                                    f"Y speed {fall['vertical_velocity_blocks_per_second']} blocks/s | "
-                                   f"falling={fall['falling']}")
+                                   f"falling={fall['falling']}" + placement_text)
                 else:
                     self.world_state_tracker.reset()
                 offset = result.get("edge_offset_from_screen_center")
