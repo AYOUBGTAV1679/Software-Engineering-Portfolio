@@ -94,11 +94,20 @@ def _window_title(hwnd):
     return buf.value.lower()
 
 
+def _is_supported_game_title(title):
+    """Match common Minecraft Java and supported client window titles."""
+    normalized = (title or "").strip().casefold()
+    return (
+        "minecraft" in normalized
+        or "lwjgl" in normalized
+        or "lunar client" in normalized
+    )
+
+
 def _is_game_window(hwnd):
     if not hwnd or not user32.IsWindowVisible(hwnd):
         return False
-    title = _window_title(hwnd)
-    return "minecraft" in title or "lwjgl" in title
+    return _is_supported_game_title(_window_title(hwnd))
 
 
 def list_minecraft_windows():
