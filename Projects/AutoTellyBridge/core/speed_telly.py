@@ -19,6 +19,28 @@ FACE_OFFSETS: dict[str, Vec3i] = {
 AIR_IDS = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
 
 
+def _read_block_xyz(target) -> Vec3i | None:
+    """Read an integer block coordinate without truncating malformed OCR values."""
+    if not isinstance(target, dict):
+        return None
+    values = []
+    for key in ("x", "y", "z"):
+        value = target.get(key)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, float) and (not value.is_integer()):
+            return None
+        if isinstance(value, str):
+            value = value.strip()
+            if not value or not value.lstrip("-").isdigit():
+                return None
+        try:
+            values.append(int(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return tuple(values)
+
+
 def add(a: Vec3i, b: Vec3i) -> Vec3i:
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
@@ -146,12 +168,9 @@ class SpeedTellyPlacementSequence:
         if face is None:
             self.state = "complete"
             return {**self.snapshot(), "ready_to_place": False}
-        try:
-            anchor = tuple(int(target[k]) for k in ("x", "y", "z"))
-            hit_face = str(target.get("face") or "").lower()
-        except (KeyError, TypeError, ValueError):
-            anchor, hit_face = None, ""
-        block_id = str(target.get("block_id") or "").lower()
+        anchor = _read_block_xyz(target)
+        hit_face = str(target.get("face") or "").lower() if isinstance(target, dict) else ""
+        block_id = str(target.get("block_id") or "").lower() if isinstance(target, dict) else ""
         solid_support = bool(block_id and block_id not in AIR_IDS)
         signature = (anchor, hit_face, block_id)
         face_matches = hit_face == face.face or (not hit_face and bool(manual_face_confirmed))
@@ -187,11 +206,8 @@ class SpeedTellyPlacementSequence:
         if self.state != "awaiting_placement_confirmation":
             raise RuntimeError("No placement is awaiting confirmation")
         expected = self.current.destination
-        try:
-            xyz = tuple(int(target[k]) for k in ("x", "y", "z"))
-            block_id = str(target.get("block_id") or "").lower()
-        except (KeyError, TypeError, ValueError):
-            xyz, block_id = None, ""
+        xyz = _read_block_xyz(target)
+        block_id = str(target.get("block_id") or "").lower() if isinstance(target, dict) else ""
         valid = xyz == expected and bool(block_id) and block_id not in AIR_IDS
         if self.expected_block_id:
             valid = valid and block_id == self.expected_block_id
