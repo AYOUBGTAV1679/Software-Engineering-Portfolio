@@ -46,7 +46,12 @@ class App:
                 self.values.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             pass
-        # Older builds defaulted this setting to 9 although the UI accepts only 1–8.\n        try:\n            self.values["blocks_per_turn"] = max(1, min(8, int(self.values.get("blocks_per_turn", 8))))\n        except (TypeError, ValueError):\n            self.values["blocks_per_turn"] = 8\n        self.keybinds = {"start": 0x76, "pause": 0x77, "stop": 0x78}
+        # Older builds defaulted this setting to 9 although the UI accepts only 1–8.
+        try:
+            self.values["blocks_per_turn"] = max(1, min(8, int(self.values.get("blocks_per_turn", 8))))
+        except (TypeError, ValueError):
+            self.values["blocks_per_turn"] = 8
+        self.keybinds = {"start": 0x76, "pause": 0x77, "stop": 0x78}
         stored_binds = self.values.get("keybinds", {})
         if isinstance(stored_binds, dict):
             for action in self.keybinds:
