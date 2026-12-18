@@ -1,0 +1,27 @@
+name: Build Anti-Cheat Log Analyzer (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "AntiCheat-Log-Analyzer/**"
+      - ".github/workflows/build-anticheat-analyzer.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pyinstaller
+      - name: Build standalone executable
+        run: pyinstaller --onefile --windowed --name AntiCheatLogAnalyzer AntiCheat-Log-Analyzer/anticheat_log_analyzer.py
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiCheatLogAnalyzer-Windows
+          path: dist/AntiCheatLogAnalyzer.exe
+          if-no-files-found: error
