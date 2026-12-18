@@ -55,4 +55,24 @@ class TargetingTests(unittest.TestCase):
         got=verifier.observe({"x":4,"y":65,"z":-2,"block_id":"minecraft:stone"})
         self.assertFalse(got["verified"])
 
+    def test_verifier_rejects_malformed_target_payloads_and_resets_samples(self):
+        verifier = TargetPlacementVerifier(required_samples=2)
+        verifier.arm({"x":4,"y":64,"z":-2,"face":"up"})
+        placed = {"x":4,"y":65,"z":-2,"block_id":"minecraft:stone"}
+        self.assertFalse(verifier.observe(placed)["verified"])
+        for malformed in (None, {}, {"x":4.5,"y":65,"z":-2,"block_id":"minecraft:stone"}):
+            result = verifier.observe(malformed)
+            self.assertFalse(result["verified"])
+            self.assertEqual(result["status"], "target_unreadable")
+        self.assertFalse(verifier.observe(placed)["verified"])
+        self.assertTrue(verifier.observe(placed)["verified"])
+
+    def test_verifier_arm_rejects_missing_or_fractional_coordinates(self):
+        verifier = TargetPlacementVerifier()
+        for support in (None, {"x":1,"y":2,"z":3,"face":"up"},
+                        {"x":1.5,"y":2,"z":3,"face":"up"}):
+            with self.assertRaises(ValueError):
+                verifier.arm(support)
+
+
 if __name__=="__main__": unittest.main()
