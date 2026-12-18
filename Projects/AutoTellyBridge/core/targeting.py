@@ -14,6 +14,26 @@ _FACE = re.compile(r"(?:Targeted\s+)?(?:Block\s+)?(?:Face|side)\s*:?\s*(down|up|
 _BLOCK_ID = re.compile(r"minecraft:[a-z0-9_./-]+", re.I)
 _COUNT = re.compile(r"(?<!\d)(\d{1,3})(?!\d)")
 
+
+def _read_block_xyz(target):
+    """Return integer block coordinates, or None for malformed OCR input."""
+    if not isinstance(target, dict):
+        return None
+    values = []
+    for key in ("x", "y", "z"):
+        value = target.get(key)
+        if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+            return None
+        if isinstance(value, str):
+            value = value.strip()
+            if not value or not re.fullmatch(r"-?\d+", value):
+                return None
+        try:
+            values.append(int(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return tuple(values)
+
 def parse_targeted_block(text: str) -> dict | None:
     """Parse F3's targeted-block XYZ line across common Java debug layouts."""
     source = text or ""
@@ -114,11 +134,14 @@ class TargetPlacementVerifier:
         self._last_signature = None
 
     def arm(self, support_block: dict, expected_block_id: str | None = None):
+        if not isinstance(support_block, dict):
+            raise ValueError("A readable F3 support block is required")
         face = str(support_block.get("face") or "").lower()
-        if face not in self._FACE_OFFSETS:
-            raise ValueError("F3 target face is required to predict the adjacent placement coordinate")
+        xyz = _read_block_xyz(support_block)
+        if face not in self._FACE_OFFSETS or xyz is None:
+            raise ValueError("Valid F3 block coordinates and target face are required")
         offset = self._FACE_OFFSETS[face]
-        self.expected = tuple(int(support_block[k]) + offset[i] for i, k in enumerate(("x", "y", "z")))
+        self.expected = tuple(xyz[i] + offset[i] for i in range(3))
         self.expected_block_id = expected_block_id.lower() if expected_block_id else None
         self._matching_samples = 0
         self._last_signature = None
@@ -127,12 +150,12 @@ class TargetPlacementVerifier:
     def observe(self, targeted_block: dict) -> dict:
         if self.expected is None:
             raise RuntimeError("Arm target placement verification before observing")
-        try:
-            xyz = tuple(int(targeted_block[k]) for k in ("x", "y", "z"))
-        except (KeyError, TypeError, ValueError):
+        xyz = _read_block_xyz(targeted_block)
+        if xyz is None:
             self._matching_samples = 0
+            self._last_signature = None
             return {"verified": False, "status": "target_unreadable", "expected_xyz": self.expected}
-        block_id = str(targeted_block.get("block_id") or "").lower()
+        block_id = str(targeted_block.get("block_id") or "").lower() if isinstance(targeted_block, dict) else ""
         is_solid_target = bool(block_id and block_id not in ("minecraft:air", "minecraft:cave_air", "minecraft:void_air"))
         id_matches = self.expected_block_id is None or block_id == self.expected_block_id
         matches = xyz == self.expected and is_solid_target and id_matches
