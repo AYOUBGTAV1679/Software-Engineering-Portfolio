@@ -108,3 +108,20 @@ Before movement, the app requires the selected Minecraft window, both private-wo
 ## Edge-aware supervised Telly planning
 
 The live edge monitor can now feed a calibrated screen-space distance estimate into the Telly plan assessment. The distance is accepted only after at least three stable edge-tracking frames; loss of stability, a large estimate jump, a stale sample gap, or an invalid value resets the sample window. The planner combines the configured bridge length, segment length, blocks per turn, and fall-window setting with that estimate and reports one of four advisory states: `MANUAL_CHECK` (no validated estimate), `STOP_AND_CHECK` (estimated edge is inside the configured fall window), `CAUTION` (approaching that window), or `PLAN_ONLY` (outside the window). This output never authorizes movement or placement and does not control the input engine. It is a conservative practice aid only: screen-space calibration can drift with FOV, camera pitch, resolution, terrain, and edge selection, and is not authoritative 3-D Minecraft geometry.
+
+## Authoritative local game-state integration (first stage)
+
+A read-only loopback telemetry client is now available in `core/game_bridge.py`.
+It accepts versioned snapshots from a future Minecraft companion adapter:
+player coordinates, velocity, grounded state, crosshair block/face, and world
+tick/dimension. The client rejects non-loopback hosts, malformed payloads, and
+unsupported protocol versions. It does not send gameplay commands.
+
+Protocol contract and companion requirements:
+`docs/LOCAL_GAME_BRIDGE_PROTOCOL.md`.
+
+**Status:** the Windows-side protocol client and validation tests are added.
+The matching Fabric/Forge companion adapter has not yet been implemented, so
+this does not yet provide automatic target detection in a live game. Until
+that adapter is installed and validated, the existing F3-guided workflow
+remains the active path.
