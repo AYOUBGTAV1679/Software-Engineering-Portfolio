@@ -385,6 +385,7 @@ class App:
             self.speed_guided_busy = True
             self.speed_guided_status.set("Rechecking support face before one placement click…")
             hwnd = self.connected_hwnd
+            generation = self.speed_guided_generation
             manual_face_confirmed = bool(self.manual_face_confirm.get())
             def place_worker():
                 try:
@@ -415,6 +416,8 @@ class App:
                 except Exception as exc:
                     msg = f"Placement stopped safely: {exc}"
                 def finish_place():
+                    if generation != self.speed_guided_generation:
+                        return
                     self.speed_guided_busy = False
                     if self.speed_guided_running:
                         self.speed_guided_status.set(msg)
