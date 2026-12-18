@@ -616,32 +616,42 @@ class App:
             messagebox.showerror("Settings", str(exc))
 
     def connect_to_minecraft(self):
-        """Attach the external controller to a visible Minecraft window."""
+        """Register Minecraft, then wait for the user to activate that exact window."""
         try:
             windows = list_minecraft_windows()
             if not windows:
+                self.connected_hwnd = None
                 self.connection_status.set("Minecraft: no visible game window found")
-                messagebox.showwarning("Minecraft not found", "Open Minecraft Java, leave it at the main game window, then connect again.")
+                messagebox.showwarning("Minecraft not found", "Open Minecraft and retry.")
                 return
-            # Prefer an already foreground game window; otherwise use the first discovered game window.
             current = minecraft_window_info()
             selected = current["hwnd"] if current else windows[0]["hwnd"]
-            focused = connect_minecraft_window(selected)
-            # Keep the validated HWND even if Windows blocks a foreground switch.
+            if not connect_minecraft_window(selected, focus=False):
+                self.connected_hwnd = None
+                self.connection_status.set("Minecraft: could not register window")
+                return
             self.connected_hwnd = selected
             title = next((item["title"] for item in windows if item["hwnd"] == selected), "Minecraft")
-            if focused:
-                self.connection_status.set("Connected: " + title[:55])
-            else:
-                self.connection_status.set("Game found — click Minecraft, then use the Start hotkey")
-                messagebox.showinfo(
-                    "Minecraft found",
-                    "The game window was found and saved. Windows blocked automatic focus. "
-                    "Click Minecraft to make it active, then press your configured Start hotkey "
-                    "while the game is active. Do not click back into this app first.")
-        except Exception as exc:
-            self.connection_status.set("Minecraft: connection error")
-            messagebox.showerror("Minecraft connection", str(exc))
+            self._focus_wait_deadline = time.monotonic() + 45.0
+            self.connection_status.set("Window saved — click Minecraft now: " + title[:40])
+            self.root.after(100, self._poll_minecraft_focus)
+
+    def _poll_minecraft_focus(self):
+        """Complete the handshake only when the selected Minecraft HWND is foreground."""
+        hwnd = self.connected_hwnd
+        if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+            self.connected_hwnd = None
+            self.connection_status.set("Minecraft window closed — reconnect")
+            return
+        if user32.GetForegroundWindow() == hwnd:
+            info = minecraft_window_info() or {"title": "Minecraft"}
+            self.connection_status.set("Connected: " + info["title"][:55])
+            return
+        if time.monotonic() >= getattr(self, "_focus_wait_deadline", 0):
+            self.connection_status.set("Not connected — press CONNECT and click Minecraft")
+            self.connected_hwnd = None
+            return
+        self.root.after(100, self._poll_minecraft_focus)
 
     def start(self):
         if not self.forward_confirm.get() or not self.safe_world_confirm.get():
@@ -664,10 +674,10 @@ class App:
                 "Minecraft not connected",
                 "Press CONNECT TO MINECRAFT and select a visible game window before starting.")
             return
-        if not minecraft_is_foreground() and not connect_minecraft_window(self.connected_hwnd):
+        if user32.GetForegroundWindow() != self.connected_hwnd:
             messagebox.showwarning(
                 "Minecraft focus required",
-                "Windows could not focus the connected Minecraft window. Click that game window and retry.")
+                "Click the connected Minecraft game window first. The app will not force-switch windows.")
             return
         self.engine.start(cfg)
 
