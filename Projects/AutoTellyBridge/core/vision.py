@@ -34,13 +34,29 @@ def analyze_frame(frame):
             dx,dy=int(xb-xa),int(yb-ya); length=math.hypot(dx,dy)
             angle=abs(math.degrees(math.atan2(dy,dx)))
             if angle>28 or length<w*.07: continue
+            # Hough segments can also come from HUD text or isolated texture.
+            # Measure local Canny support along the segment to favor continuous edges.
+            sample_count=max(12,min(80,int(length//8)))
+            support=0
+            for fraction in np.linspace(0.05,0.95,sample_count):
+                px=int(round(xa+dx*fraction)); py=int(round(ya+dy*fraction))
+                patch=edges[max(0,py-1):min(edges.shape[0],py+2),
+                            max(0,px-1):min(edges.shape[1],px+2)]
+                if patch.size and np.any(patch):
+                    support+=1
+            continuity=support/max(1,sample_count)
             cx=x0+(int(xa)+int(xb))//2; cy=y0+(int(ya)+int(yb))//2
             horizontal=max(0.,1.-angle/35.); span=min(1.,length/(w*.55))
             lower=max(0.,min(1.,(cy/h-.30)/.60))
-            score=min(1.,.50*span+.30*horizontal+.20*lower)
+            # Penalize segments hugging the crop boundary, a common source of
+            # window/HUD borders rather than a usable platform edge.
+            boundary_distance=min(xa,xb,ya,edges.shape[0]-1-ya,yb,edges.shape[0]-1-yb)
+            boundary_penalty=0.12 if boundary_distance<5 else 0.0
+            score=max(0.,min(1.,.42*span+.25*horizontal+.18*lower+.15*continuity-boundary_penalty))
             candidates.append({"line":(x0+int(xa),y0+int(ya),x0+int(xb),y0+int(yb)),
                 "center":(cx,cy),"score":round(score,3),"length":round(length,1),
-                "angle_degrees":round(angle,1),"screen_offset":(cx-w//2,cy-h//2)})
+                "angle_degrees":round(angle,1),"continuity":round(continuity,3),
+                "screen_offset":(cx-w//2,cy-h//2)})
     candidates.sort(key=lambda c:c["score"],reverse=True)
     best=candidates[0] if candidates else None
     return {"detected":bool(best and best["score"]>=.35),"score":best["score"] if best else 0.,
