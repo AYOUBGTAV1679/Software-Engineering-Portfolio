@@ -13,6 +13,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 
 from core.engine import BridgeEngine, EngineConfig
+from core.game_bridge import LocalGameBridge, GameBridgeError
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, right_click, user32
 from core.vision import analyze_game_view, capture_game_frame, read_f3_coordinates, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan, estimate_edge_aware_telly_plan
@@ -115,6 +116,7 @@ class App:
         connection = tk.Frame(box, bg="#171522", padx=10, pady=7)
         connection.pack(fill="x", pady=(0, 8))
         tk.Label(connection, textvariable=self.connection_status, bg="#171522", fg="#9ee7b4", font=("Segoe UI", 9, "bold")).pack(side="left", fill="x", expand=True)
+        ttk.Button(connection, text="TEST GAME DATA", command=self.test_game_telemetry).pack(side="right", padx=(6, 0))
         ttk.Button(connection, text="CONNECT TO MINECRAFT", command=self.connect_to_minecraft).pack(side="right")
 
         status = tk.Frame(box, bg="#171522", padx=12, pady=9)
@@ -640,6 +642,36 @@ class App:
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
         except Exception as exc:
             messagebox.showerror("Settings", str(exc))
+
+    def test_game_telemetry(self):
+        """Read one authoritative snapshot from the optional Fabric companion."""
+        try:
+            snapshot = LocalGameBridge().read_snapshot()
+            target = snapshot.target
+            target_text = "no block under crosshair" if target is None else (
+                f'{target.get("block_id", "block")} at '
+                f'{target["x"]}, {target["y"]}, {target["z"]} '
+                f'({target["face"]})'
+            )
+            self.connection_status.set(
+                f'Game data OK: MC {snapshot.game_version} — target: {target_text}'
+            )
+            messagebox.showinfo(
+                "Minecraft game data",
+                "Telemetry received successfully.\\n"
+                f'Player: {snapshot.player["x"]:.2f}, '
+                f'{snapshot.player["y"]:.2f}, {snapshot.player["z"]:.2f}\\n'
+                f'Grounded: {snapshot.grounded}\\n'
+                f'Target: {target_text}\\n\\n'
+                "This tests data access only; it does not start automation."
+            )
+        except (GameBridgeError, KeyError, TypeError, ValueError) as exc:
+            self.connection_status.set("Game data: companion not connected")
+            messagebox.showwarning(
+                "Game telemetry unavailable",
+                "Install and start the matching Fabric companion in Minecraft "
+                "1.21.11, enter a world, then try again.\\n\\n" + str(exc)
+            )
 
     def connect_to_minecraft(self):
         """Register Minecraft, then wait for the user to activate that exact window."""
