@@ -65,5 +65,35 @@ class GuidedBridgeSessionTests(unittest.TestCase):
             estimate_telly_plan(0)
 
 
+class EdgeAwarePlanningTests(unittest.TestCase):
+    def test_missing_stable_edge_estimate_requires_manual_check(self):
+        from core.planner import estimate_edge_aware_telly_plan
+        result = estimate_edge_aware_telly_plan(20, 6, 3, 5.0, edge_samples=1)
+        self.assertEqual(result["recommendation"], "MANUAL_CHECK")
+        self.assertIsNone(result["edge_distance_blocks"])
+
+    def test_near_edge_recommends_stop_and_manual_check(self):
+        from core.planner import estimate_edge_aware_telly_plan
+        result = estimate_edge_aware_telly_plan(20, 6, 3, 1.5, edge_samples=3)
+        self.assertEqual(result["recommendation"], "STOP_AND_CHECK")
+        self.assertEqual(result["cycles"], 4)
+
+    def test_approaching_edge_recommends_caution(self):
+        from core.planner import estimate_edge_aware_telly_plan
+        result = estimate_edge_aware_telly_plan(20, 6, 3, 3.5, edge_samples=3)
+        self.assertEqual(result["recommendation"], "CAUTION")
+
+    def test_clearance_is_plan_only_not_execution_authorization(self):
+        from core.planner import estimate_edge_aware_telly_plan
+        result = estimate_edge_aware_telly_plan(20, 6, 3, 8.0, edge_samples=3)
+        self.assertEqual(result["recommendation"], "PLAN_ONLY")
+        self.assertIn("not permission", result["note"])
+
+    def test_invalid_edge_distance_fails_closed(self):
+        from core.planner import estimate_edge_aware_telly_plan
+        result = estimate_edge_aware_telly_plan(20, 6, 3, float("nan"), edge_samples=3)
+        self.assertEqual(result["recommendation"], "MANUAL_CHECK")
+
+
 if __name__ == "__main__":
     unittest.main()
