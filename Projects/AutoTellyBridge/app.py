@@ -453,7 +453,12 @@ class App:
                     if generation != self.speed_guided_generation or not self.speed_guided_running:
                         return
                     result = self.speed_sequence.observe_placed_block(world["target"])
-                    if sample == 0 and not result.get("confirmed"):
+                    # A one-sample configuration may confirm on the first read.
+                    # Do not feed a second observation after the state machine
+                    # has already advanced to the next support or completed.
+                    if result.get("confirmed"):
+                        break
+                    if sample == 0:
                         time.sleep(.35)
                 if result and result.get("confirmed"):
                     snap = self.speed_sequence.snapshot()
