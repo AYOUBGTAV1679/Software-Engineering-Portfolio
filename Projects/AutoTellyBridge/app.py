@@ -55,6 +55,7 @@ class App:
         self.pilot = None
         self.speed_guided_running = False
         self.speed_guided_busy = False
+        self.speed_guided_generation = 0
         self.speed_guided_status = tk.StringVar(value='Guided Speed Telly: stopped')
         self.expected_block_id = tk.StringVar(value='')
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
@@ -295,6 +296,8 @@ class App:
         pattern = self.speed_pattern.get()
         expected_block_id = self.expected_block_id.get().strip() or None
         hwnd = self.connected_hwnd
+        self.speed_guided_generation += 1
+        generation = self.speed_guided_generation
         self.speed_guided_status.set("Reading starting ledge from F3…")
         def worker():
             try:
@@ -304,8 +307,12 @@ class App:
                 time.sleep(.18)
                 if user32.GetForegroundWindow() != hwnd:
                     raise RuntimeError("Minecraft lost focus before reading the starting ledge.")
+                if generation != self.speed_guided_generation:
+                    return
                 frame = capture_game_frame(hwnd)
                 world, _ = read_targeted_block(frame)
+                if generation != self.speed_guided_generation:
+                    return
                 t = world["target"]
                 ledge = (int(t["x"]), int(t["y"]), int(t["z"]))
                 snap = self.speed_sequence.arm(
@@ -333,8 +340,11 @@ class App:
         self.speed_guided_busy = True
         manual_face_confirmed = bool(self.manual_face_confirm.get())
         hwnd = self.connected_hwnd
+        generation = self.speed_guided_generation
         def worker():
             try:
+                if generation != self.speed_guided_generation or not self.speed_guided_running:
+                    return
                 if self.speed_sequence.state == "awaiting_placement_confirmation":
                     msg = ("One placement click was sent. Aim directly at the newly placed block, "
                            "then press PLACE ONE BLOCK / VERIFY to check its coordinate.")
@@ -388,10 +398,16 @@ class App:
                         raise RuntimeError("Minecraft lost focus; no click sent.")
                     frame = capture_game_frame(hwnd)
                     world, _ = read_targeted_block(frame)
+                    if generation != self.speed_guided_generation or not self.speed_guided_running:
+                        raise RuntimeError("Guided sequence was stopped or restarted; no click sent.")
                     check = self.speed_sequence.observe_support(
                         world["target"], manual_face_confirmed=manual_face_confirmed)
                     if not check.get("ready_to_place"):
                         raise RuntimeError("Support face no longer matches. Re-aim and wait for stable confirmation; no click sent.")
+                    if generation != self.speed_guided_generation or not self.speed_guided_running:
+                        raise RuntimeError("Guided sequence was stopped or restarted; no click sent.")
+                    if user32.GetForegroundWindow() != hwnd:
+                        raise RuntimeError("Minecraft lost focus at the final input check; no click sent.")
                     right_click()
                     self.speed_sequence.use_sent()
                     msg = (f"ONE right-click sent for {self.speed_sequence.current.destination}. "
@@ -414,13 +430,14 @@ class App:
         if self.speed_guided_busy:
             return
         self.speed_guided_busy = True
+        generation = self.speed_guided_generation
         self.speed_guided_status.set("Checking the new block's F3 coordinate and block ID…")
         def worker():
             try:
                 import time
                 result = None
                 for sample in range(2):
-                    if not self.speed_guided_running:
+                    if generation != self.speed_guided_generation or not self.speed_guided_running:
                         return
                     hwnd = self.connected_hwnd
                     if not hwnd or not user32.IsWindow(hwnd) or not connect_minecraft_window(hwnd):
@@ -430,6 +447,8 @@ class App:
                         raise RuntimeError("Minecraft lost focus; verification paused.")
                     frame = capture_game_frame(hwnd)
                     world, _ = read_targeted_block(frame)
+                    if generation != self.speed_guided_generation or not self.speed_guided_running:
+                        return
                     result = self.speed_sequence.observe_placed_block(world["target"])
                     if sample == 0 and not result.get("confirmed"):
                         time.sleep(.35)
@@ -448,6 +467,8 @@ class App:
             except Exception as exc:
                 msg = f"Placement verification unavailable: {exc}"
             def finish():
+                if generation != self.speed_guided_generation:
+                    return
                 self.speed_guided_busy = False
                 if self.speed_guided_running:
                     self.speed_guided_status.set(msg)
@@ -462,6 +483,7 @@ class App:
         threading.Thread(target=worker, daemon=True, name="SpeedTellyPlacementCheck").start()
 
     def stop_guided_speed_telly(self):
+        self.speed_guided_generation += 1
         self.speed_guided_running = False
         self.speed_guided_busy = False
         self.speed_sequence.reset()
