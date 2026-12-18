@@ -55,6 +55,7 @@ class RecoveryMonitor:
                 or not math.isfinite(timestamp)):
             self._previous_y = self._previous_t = None
             self._fall_count = 0
+            self._saw_descent = False
             self._stable.clear()
             return RecoveryObservation("unknown", None, False, False, False, 0)
 
@@ -62,13 +63,18 @@ class RecoveryMonitor:
         if self._previous_y is not None:
             dt = timestamp - self._previous_t
             if dt < 0.03 or dt > 0.75:
+                # A duplicate, out-of-order, or stale OCR sample breaks the
+                # evidence chain. A later stable reading must not inherit an
+                # old descent observation and be mistaken for a landing.
                 self._fall_count = 0
+                self._saw_descent = False
                 self._stable.clear()
             else:
                 velocity = (float(y) - self._previous_y) / dt
                 if not math.isfinite(velocity) or abs(velocity) > 100:
                     velocity = None
                     self._fall_count = 0
+                    self._saw_descent = False
                     self._stable.clear()
 
         self._previous_y, self._previous_t = float(y), float(timestamp)
