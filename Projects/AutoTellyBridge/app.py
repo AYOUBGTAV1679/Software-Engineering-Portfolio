@@ -626,13 +626,19 @@ class App:
             # Prefer an already foreground game window; otherwise use the first discovered game window.
             current = minecraft_window_info()
             selected = current["hwnd"] if current else windows[0]["hwnd"]
-            if not connect_minecraft_window(selected):
-                self.connection_status.set("Minecraft: found, but Windows did not grant focus")
-                messagebox.showwarning("Connection failed", "Windows did not focus the Minecraft window. Click the game window and retry.")
-                return
-            info = minecraft_window_info() or {"title": "Minecraft"}
+            focused = connect_minecraft_window(selected)
+            # Keep the validated HWND even if Windows blocks a foreground switch.
             self.connected_hwnd = selected
-            self.connection_status.set("Connected: " + info["title"][:55])
+            title = next((item["title"] for item in windows if item["hwnd"] == selected), "Minecraft")
+            if focused:
+                self.connection_status.set("Connected: " + title[:55])
+            else:
+                self.connection_status.set("Game found — click Minecraft, then use the Start hotkey")
+                messagebox.showinfo(
+                    "Minecraft found",
+                    "The game window was found and saved. Windows blocked automatic focus. "
+                    "Click Minecraft to make it active, then press your configured Start hotkey "
+                    "while the game is active. Do not click back into this app first.")
         except Exception as exc:
             self.connection_status.set("Minecraft: connection error")
             messagebox.showerror("Minecraft connection", str(exc))
