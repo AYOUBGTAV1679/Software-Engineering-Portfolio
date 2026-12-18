@@ -49,6 +49,14 @@ class RecoveryMonitor:
         self._saw_descent = False
         self._stable = []
 
+    def note_descent(self):
+        """Carry forward a valid descent observation from an earlier sampling phase.
+
+        This does not create landing evidence; fresh, continuous stable samples
+        are still required. Any invalid or stale observation clears this flag.
+        """
+        self._saw_descent = True
+
     def observe(self, y: float, timestamp: float) -> RecoveryObservation:
         if (isinstance(y, bool) or not isinstance(y, (int, float)) or not math.isfinite(y)
                 or isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
