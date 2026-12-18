@@ -340,7 +340,8 @@ class FlatLine:
         self.contact_pitches=contact_pitches; self.gentle_entry=gentle_entry
     @classmethod
     def scheduled(cls,arc,polls,ticks,pitches,gentle_entry=False):
-        return cls(ticks[0],ticks[-1]-ticks[0],arc,pitches[0],pitches[-1],contact_times=list(polls),stroke_times=list(ticks),contact_pitches=list(pitches),gentle_entry=gentle_entry)
+        poll_schedule=list(polls); stroke_schedule=poll_schedule if list(polls)==list(ticks) else list(ticks)
+        return cls(ticks[0],ticks[-1]-ticks[0],arc,pitches[0],pitches[-1],contact_times=poll_schedule,stroke_times=stroke_schedule,contact_pitches=list(pitches),gentle_entry=gentle_entry)
     @classmethod
     def queued_opening(cls,arc,polls,ticks,pitches):
         return cls.scheduled(arc,polls,ticks,pitches)
