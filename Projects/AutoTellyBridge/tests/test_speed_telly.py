@@ -129,5 +129,26 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         self.assertFalse(changed["confirmed"])
         self.assertEqual(changed["stable_samples"], 1)
 
+    def test_malformed_support_observations_fail_closed(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=1)
+        seq.arm((0,64,0), "east", "flat4")
+        for observation in (None, {}, {"x":0.5,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}):
+            result = seq.observe_support(observation)
+            self.assertFalse(result["ready_to_place"])
+            self.assertEqual(seq.state, "awaiting_support_aim")
+
+    def test_malformed_placement_observations_do_not_advance(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=1)
+        seq.arm((0,64,0), "east", "flat4")
+        support = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        seq.observe_support(support)
+        seq.use_sent()
+        for observation in (None, {}, {"x":1.5,"y":64,"z":0,"block_id":"minecraft:stone"}):
+            result = seq.observe_placed_block(observation)
+            self.assertFalse(result["confirmed"])
+            self.assertEqual(seq.index, 0)
+            self.assertEqual(seq.state, "awaiting_placement_confirmation")
+
+
 if __name__ == "__main__":
     unittest.main()
