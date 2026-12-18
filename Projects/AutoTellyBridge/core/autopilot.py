@@ -156,6 +156,7 @@ class ExternalTellyPilot:
                 # invalid jump as a fall or landing; require a fresh baseline.
                 self._fall_samples = 0
                 self._last_velocity = None
+                self._saw_descent = False
             else:
                 self._last_velocity = velocity
                 if velocity <= -abs(self.cfg.fall_velocity_threshold):
@@ -199,6 +200,11 @@ class ExternalTellyPilot:
             stable_duration=0.45,
             position_tolerance=self.cfg.landing_position_tolerance,
         )
+        # The earlier movement phase already sampled descent. Carry only that
+        # boolean evidence forward; the landing monitor still requires a new,
+        # continuous set of stable samples before it can confirm a trend.
+        if self._saw_descent:
+            monitor.note_descent()
         deadline = time.perf_counter() + self.cfg.landing_timeout_ms / 1000.0
         next_sample = 0.0
         while time.perf_counter() < deadline and self._guard():
