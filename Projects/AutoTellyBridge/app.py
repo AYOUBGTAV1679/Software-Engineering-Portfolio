@@ -179,9 +179,9 @@ class App:
 
         actions = ttk.Frame(auto)
         actions.pack(fill="x", pady=(15, 4))
-        ttk.Button(actions, text="START (F7)", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
-        ttk.Button(actions, text="PAUSE (F8)", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
-        ttk.Button(actions, text="STOP (F9)", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(actions, text="START", command=self.start).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(actions, text="PAUSE", command=self.pause).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(actions, text="STOP", command=self.stop).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         ttk.Button(auto, text="START CALIBRATED AUTOPILOT (EXPERIMENTAL)",
                    command=self.start_autopilot).pack(fill="x", pady=(8, 3))
@@ -272,7 +272,7 @@ class App:
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
                 "Requires mouse calibration; it cannot detect the void or verify blocks. Use a private creative world.")
         tk.Label(box, text=note, bg="#090a10", fg="#e6bd78", justify="left", wraplength=550, font=("Segoe UI", 9)).pack(fill="x", pady=(10, 0))
-        ttk.Label(box, text="F7 start/resume · F8 pause · F9 emergency stop", style="Sub.TLabel").pack(anchor="w", pady=(7, 0))
+        ttk.Label(box, text="Keyboard shortcuts are configurable in MISC → KEYBINDS.", style="Sub.TLabel").pack(anchor="w", pady=(7, 0))
         self.update_plan()
 
     def _cps_changed(self, _value=None):
