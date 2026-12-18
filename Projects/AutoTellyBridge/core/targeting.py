@@ -67,15 +67,30 @@ class PlacementEvidenceTracker:
     def __init__(self):
         self.before = None
 
+    @staticmethod
+    def _read_count(value) -> int:
+        if isinstance(value, bool):
+            raise ValueError("Selected-slot stack count must be a positive integer")
+        if isinstance(value, int):
+            count = value
+        elif isinstance(value, str) and value.strip().isdigit():
+            count = int(value.strip())
+        else:
+            raise ValueError("Selected-slot stack count must be a positive integer")
+        if count < 0:
+            raise ValueError("Selected-slot stack count cannot be negative")
+        return count
+
     def arm(self, selected_stack_count: int):
-        if isinstance(selected_stack_count, bool) or int(selected_stack_count) < 1:
+        count = self._read_count(selected_stack_count)
+        if count < 1:
             raise ValueError("A positive selected-slot stack count is required")
-        self.before = int(selected_stack_count)
+        self.before = count
 
     def verify(self, selected_stack_count: int) -> dict:
         if self.before is None:
             raise RuntimeError("Arm placement verification before clicking")
-        after = int(selected_stack_count)
+        after = self._read_count(selected_stack_count)
         before = self.before
         self.before = after
         consumed = after == before - 1
