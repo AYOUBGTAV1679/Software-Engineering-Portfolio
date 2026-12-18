@@ -78,3 +78,23 @@ def test_stale_sample_gap_breaks_previous_descent_evidence():
                monitor.observe(68.0, 1.3),
                monitor.observe(68.0, 1.4)]
     assert not any(item.landed_trend for item in results)
+
+
+def test_landing_monitor_can_use_descent_seen_in_previous_phase():
+    monitor = RecoveryMonitor(stable_samples=3, stable_duration=0.1)
+    monitor.note_descent()
+    monitor.observe(67.0, 1.0)  # fresh baseline after phase transition
+    monitor.observe(67.0, 1.1)
+    result = monitor.observe(67.0, 1.2)
+    assert result.landed_trend
+
+
+def test_stale_sample_clears_inherited_descent_evidence():
+    monitor = RecoveryMonitor(stable_samples=3, stable_duration=0.1)
+    monitor.note_descent()
+    monitor.observe(67.0, 1.0)
+    monitor.observe(67.0, 2.0)  # stale gap resets descent evidence
+    results = [monitor.observe(67.0, 2.1),
+               monitor.observe(67.0, 2.2),
+               monitor.observe(67.0, 2.3)]
+    assert not any(item.landed_trend for item in results)
