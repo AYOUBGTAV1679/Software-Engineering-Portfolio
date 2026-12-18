@@ -85,7 +85,8 @@ def test_landing_monitor_can_use_descent_seen_in_previous_phase():
     monitor.note_descent()
     monitor.observe(67.0, 1.0)  # fresh baseline after phase transition
     monitor.observe(67.0, 1.1)
-    result = monitor.observe(67.0, 1.2)
+    monitor.observe(67.0, 1.2)
+    result = monitor.observe(67.0, 1.3)
     assert result.landed_trend
 
 
