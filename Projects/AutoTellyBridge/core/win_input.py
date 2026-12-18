@@ -169,14 +169,16 @@ def _request_window_focus(hwnd):
     return user32.GetForegroundWindow() == hwnd
 
 
-def connect_minecraft_window(hwnd=None):
-    """Remember a validated game HWND even when Windows blocks focus switching."""
+def connect_minecraft_window(hwnd=None, focus=True):
+    """Validate and remember the game HWND; optionally request focus."""
     global _last_game_hwnd
     if hwnd is None:
         hwnd = _find_minecraft_window()
     if not hwnd or not user32.IsWindow(hwnd) or not _is_game_window(hwnd):
         return False
     _last_game_hwnd = hwnd
+    if not focus:
+        return True
     return _request_window_focus(hwnd)
 
 
