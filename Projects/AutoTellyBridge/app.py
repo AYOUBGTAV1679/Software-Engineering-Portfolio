@@ -46,6 +46,15 @@ class App:
                 self.values.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             pass
+        self.keybinds = {"start": 0x76, "pause": 0x77, "stop": 0x78}
+        stored_binds = self.values.get("keybinds", {})
+        if isinstance(stored_binds, dict):
+            for action in self.keybinds:
+                value = stored_binds.get(action)
+                if isinstance(value, int) and not isinstance(value, bool) and 0x08 <= value <= 0xFE:
+                    self.keybinds[action] = value
+        self._keybind_capture = None
+        self._keybind_labels = {}
         self.engine = BridgeEngine(self.on_status)
         self.guided_session = None
         self.edge_tracker = EdgeMotionTracker()
@@ -244,6 +253,20 @@ class App:
         ttk.Button(calrow2, text="Capture B", command=lambda: self.capture_distance_point("b")).pack(side="left", padx=4)
         ttk.Label(misc, textvariable=self.distance_status, style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(5, 0))
         ttk.Label(misc, text="Calibrated estimate only: requires two manually measured distances to the SAME visible edge, fixed FOV/pitch, level ground and unchanged resolution. Not a world-coordinate measurement.", style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(4, 0))
+        ttk.Separator(misc).pack(fill="x", pady=(12, 8))
+        ttk.Label(misc, text="KEYBINDS — CUSTOM SHORTCUTS", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        ttk.Label(misc, text="Choose a button, then press the new key. Shortcuts are saved with settings.",
+                  style="Sub.TLabel", wraplength=490).pack(anchor="w", pady=(2, 6))
+        bind_rows = ttk.Frame(misc)
+        bind_rows.pack(fill="x")
+        for action, caption in (("start", "Start / Resume"), ("pause", "Pause"), ("stop", "Emergency Stop")):
+            row = ttk.Frame(bind_rows)
+            row.pack(fill="x", pady=2)
+            ttk.Label(row, text=caption, width=20).pack(side="left")
+            label = ttk.Label(row, text=self._key_name(self.keybinds[action]), width=10)
+            label.pack(side="left", padx=4)
+            self._keybind_labels[action] = label
+            ttk.Button(row, text="Change", command=lambda name=action: self.capture_keybind(name)).pack(side="right")
         ttk.Button(misc, text="Save settings", command=self.save).pack(anchor="e", pady=(12, 0))
 
         note = ("Timed Telly practice: jump → turn back → place burst → turn forward. "
@@ -555,7 +578,8 @@ class App:
                     "camera_move_duration_ms": int(self.camera_move_duration_ms.get()),
                     "camera_profile": self.camera_profile.get(),
                     "telly_blocks": int(self.blocks_per_turn.get()),
-                    "edge_distance_calibration": self.distance_calibrator.to_dict()}
+                    "edge_distance_calibration": self.distance_calibrator.to_dict(),
+                    "keybinds": dict(self.keybinds)}
             CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
             self.values = data
             self.on_status("settings saved", self.engine.placements, cfg.block_count)
@@ -906,16 +930,64 @@ class App:
         self.status.set("Status: " + message.upper())
         self.progress.set(f"Placement clicks sent (not verified): {count} / {total}")
 
+    @staticmethod
+    def _key_name(vk):
+        if 0x70 <= vk <= 0x87:
+            return f"F{vk - 0x6F}"
+        if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
+            return chr(vk)
+        names = {0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter",
+                 0x10: "Shift", 0x11: "Ctrl", 0x12: "Alt",
+                 0x1B: "Esc", 0x20: "Space", 0x21: "PageUp",
+                 0x22: "PageDown", 0x23: "End", 0x24: "Home",
+                 0x25: "Left", 0x26: "Up", 0x27: "Right",
+                 0x28: "Down", 0x2D: "Insert", 0x2E: "Delete"}
+        return names.get(vk, f"VK {vk:02X}")
+
+    def capture_keybind(self, action):
+        if self._keybind_capture is not None:
+            self._keybind_capture.destroy()
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Set shortcut")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        ttk.Label(dialog, text=f"Press a key for {action.upper()}\n(Esc cancels)",
+                  padding=20, justify="center").pack()
+        self._keybind_capture = dialog
+
+        def on_key(event):
+            if event.keysym == "Escape":
+                dialog.destroy()
+                self._keybind_capture = None
+                return "break"
+            vk = int(event.keycode)
+            if not 0x08 <= vk <= 0xFE:
+                return "break"
+            if any(vk == value and name != action for name, value in self.keybinds.items()):
+                messagebox.showwarning("Shortcut already used", "Choose a different key; each action needs a unique shortcut.", parent=dialog)
+                return "break"
+            self.keybinds[action] = vk
+            self._keybind_labels[action].configure(text=self._key_name(vk))
+            dialog.destroy()
+            self._keybind_capture = None
+            self.save()
+            return "break"
+
+        dialog.bind("<KeyPress>", on_key)
+        dialog.focus_force()
+
     def _poll_hotkeys(self):
         try:
             import ctypes
             user32 = ctypes.windll.user32
-            for vk, callback in ((0x76, self.start), (0x77, self.pause), (0x78, self.stop)):
+            callbacks = {"start": self.start, "pause": self.pause, "stop": self.stop}
+            for action, callback in callbacks.items():
+                vk = self.keybinds[action]
                 down = bool(user32.GetAsyncKeyState(vk) & 0x8000)
-                previous = getattr(self, f"_k{vk}", False)
+                previous = getattr(self, f"_hotkey_{action}", False)
                 if down and not previous:
                     callback()
-                setattr(self, f"_k{vk}", down)
+                setattr(self, f"_hotkey_{action}", down)
         except Exception:
             pass
         self.root.after(50, self._poll_hotkeys)
