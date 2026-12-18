@@ -69,7 +69,7 @@ class TargetingTests(unittest.TestCase):
 
     def test_verifier_arm_rejects_missing_or_fractional_coordinates(self):
         verifier = TargetPlacementVerifier()
-        for support in (None, {"x":1,"y":2,"z":3,"face":"up"},
+        for support in (None, {"x":1,"y":2,"z":3},
                         {"x":1.5,"y":2,"z":3,"face":"up"}):
             with self.assertRaises(ValueError):
                 verifier.arm(support)
