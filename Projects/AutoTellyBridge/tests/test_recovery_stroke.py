@@ -21,7 +21,7 @@ class RecoveryStrokeTests(unittest.TestCase):
     def test_contact_index_and_landing_pitch(self):
         stroke = RecoveryStroke([0, 5, 10, 15, 20, 25], [10, 20, 30, 40, 50, 60],
                                 cap_last=False, skip_cap=True)
-        self.assertEqual(stroke.contact_tick(3), 25)
+        self.assertEqual(stroke.contact_tick(3), 20)  # upstream skips the cap sample at index 3
         stroke.set_landing_pitch(72)
         self.assertEqual(stroke.pitch[4:], [72.0, 72.0])
 
