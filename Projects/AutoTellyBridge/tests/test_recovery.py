@@ -51,3 +51,30 @@ def test_recovery_resets_on_bad_timestamp_gap_or_ocr_value():
 def test_recovery_rejects_invalid_configuration():
     with pytest.raises(ValueError):
         RecoveryMonitor(stable_samples=2)
+
+
+
+def test_invalid_ocr_breaks_previous_descent_evidence():
+    monitor = RecoveryMonitor(stable_samples=3, stable_duration=0.1)
+    monitor.observe(70.0, 0.0)
+    monitor.observe(69.0, 0.1)
+    monitor.observe(68.0, 0.2)
+    monitor.observe(float("nan"), 0.3)
+    # Stationary samples after the OCR failure cannot inherit old descent.
+    results = [monitor.observe(68.0, 0.4),
+               monitor.observe(68.0, 0.5),
+               monitor.observe(68.0, 0.6),
+               monitor.observe(68.0, 0.7)]
+    assert not any(item.landed_trend for item in results)
+
+
+def test_stale_sample_gap_breaks_previous_descent_evidence():
+    monitor = RecoveryMonitor(stable_samples=3, stable_duration=0.1)
+    monitor.observe(70.0, 0.0)
+    monitor.observe(69.0, 0.1)
+    monitor.observe(68.0, 0.2)
+    monitor.observe(68.0, 1.1)  # gap exceeds the accepted sampling window
+    results = [monitor.observe(68.0, 1.2),
+               monitor.observe(68.0, 1.3),
+               monitor.observe(68.0, 1.4)]
+    assert not any(item.landed_trend for item in results)
