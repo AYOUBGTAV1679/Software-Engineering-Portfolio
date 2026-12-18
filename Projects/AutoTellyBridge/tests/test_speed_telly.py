@@ -76,6 +76,35 @@ class SpeedTellyGeometryTests(unittest.TestCase):
         seq.use_sent()
         with self.assertRaises(RuntimeError): seq.use_sent()
 
+    def test_support_signature_change_restarts_stability_window(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=2)
+        seq.arm((0, 64, 0), "east", "flat4")
+        stone = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        dirt = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:dirt"}
+        wrong_face = {"x":0,"y":64,"z":0,"face":"up","block_id":"minecraft:dirt"}
+        self.assertFalse(seq.observe_support(stone)["ready_to_place"])
+        changed = seq.observe_support(dirt)
+        self.assertFalse(changed["ready_to_place"])
+        self.assertEqual(changed["support_samples"], 1)
+        self.assertFalse(seq.observe_support(wrong_face)["ready_to_place"])
+        self.assertEqual(seq.state, "awaiting_support_aim")
+        self.assertFalse(seq.observe_support(dirt)["ready_to_place"])
+        self.assertTrue(seq.observe_support(dirt)["ready_to_place"])
+
+    def test_rearming_sequence_clears_previous_progress_and_samples(self):
+        seq = SpeedTellyPlacementSequence(stable_samples=1)
+        seq.arm((0, 64, 0), "east", "flat4")
+        support = {"x":0,"y":64,"z":0,"face":"east","block_id":"minecraft:stone"}
+        seq.observe_support(support)
+        seq.use_sent()
+        destination = {"x":1,"y":64,"z":0,"block_id":"minecraft:stone"}
+        self.assertTrue(seq.observe_placed_block(destination)["confirmed"])
+        seq.arm((10, 70, 10), "north", "speed5")
+        snap = seq.snapshot()
+        self.assertEqual(snap["confirmed_blocks"], 0)
+        self.assertEqual(snap["expected_anchor"], (10, 70, 10))
+        self.assertEqual(seq.state, "awaiting_support_aim")
+
     def test_air_or_unreadable_support_never_authorizes_placement(self):
         seq = SpeedTellyPlacementSequence(stable_samples=1)
         seq.arm((0,64,0), "east", "flat4")
