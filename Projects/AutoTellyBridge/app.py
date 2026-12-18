@@ -132,10 +132,24 @@ class App:
         tabs.pack(fill="both", expand=True)
         self.mode_tabs = tabs
         auto = ttk.Frame(tabs, padding=12)
-        utility = ttk.Frame(tabs, padding=12)
+        utility_page = ttk.Frame(tabs)
+        utility_canvas = tk.Canvas(utility_page, bg="#090a10", highlightthickness=0)
+        utility_scrollbar = ttk.Scrollbar(utility_page, orient="vertical", command=utility_canvas.yview)
+        utility_canvas.configure(yscrollcommand=utility_scrollbar.set)
+        utility_scrollbar.pack(side="right", fill="y")
+        utility_canvas.pack(side="left", fill="both", expand=True)
+        utility = ttk.Frame(utility_canvas, padding=12)
+        utility_window = utility_canvas.create_window((0, 0), window=utility, anchor="nw")
+        utility.bind("<Configure>", lambda _e: utility_canvas.configure(
+            scrollregion=utility_canvas.bbox("all")))
+        utility_canvas.bind("<Configure>", lambda e: utility_canvas.itemconfigure(
+            utility_window, width=e.width))
+        def _utility_mousewheel(event):
+            utility_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        utility_canvas.bind_all("<MouseWheel>", _utility_mousewheel)
         misc = ttk.Frame(tabs, padding=12)
         tabs.add(auto, text="AUTO CLICKER")
-        tabs.add(utility, text="UTILITY")
+        tabs.add(utility_page, text="UTILITY")
         tabs.add(misc, text="MISC")
 
         self.block = tk.IntVar(value=self.values.get("block_count", 20))
