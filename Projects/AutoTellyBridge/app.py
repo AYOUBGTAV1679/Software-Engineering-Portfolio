@@ -30,7 +30,7 @@ else:
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE = DATA_DIR / "settings.json"
 DEFAULTS = {"block_count": 20, "sweep_pixels": 26, "sweep_seconds": 0.72,
-            "place_interval": 0.22, "sprint": True, "camera_sweep": True}
+            "place_interval": 0.22, "sprint": True, "camera_sweep": True, "blocks_per_turn": 8}
 
 
 class App:
@@ -46,7 +46,7 @@ class App:
                 self.values.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             pass
-        self.keybinds = {"start": 0x76, "pause": 0x77, "stop": 0x78}
+        # Older builds defaulted this setting to 9 although the UI accepts only 1–8.\n        try:\n            self.values["blocks_per_turn"] = max(1, min(8, int(self.values.get("blocks_per_turn", 8))))\n        except (TypeError, ValueError):\n            self.values["blocks_per_turn"] = 8\n        self.keybinds = {"start": 0x76, "pause": 0x77, "stop": 0x78}
         stored_binds = self.values.get("keybinds", {})
         if isinstance(stored_binds, dict):
             for action in self.keybinds:
@@ -170,7 +170,7 @@ class App:
         self.pitch_pixels = tk.IntVar(value=self.values.get("pitch_pixels", 110))
         self.jump_ms = tk.IntVar(value=self.values.get("jump_ms", 240))
         self.fall_blocks = tk.DoubleVar(value=self.values.get("fall_distance", 2.0))
-        self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 9))
+        self.blocks_per_turn = tk.IntVar(value=self.values.get("blocks_per_turn", 8))
         self.bridge_distance = tk.IntVar(value=self.values.get("bridge_distance", 12))
         self.segment_length = tk.IntVar(value=self.values.get("segment_length", 6))
         self.plan_status = tk.StringVar(value="Plan: set bridge length and blocks per turn.")
@@ -227,7 +227,7 @@ class App:
         ttk.Spinbox(utility, textvariable=self.bridge_distance, from_=1, to=256, width=9, command=self.update_plan).pack(anchor="w")
         ttk.Label(utility, text="Horizontal progress per Telly cycle (blocks)").pack(anchor="w", pady=(8, 0))
         ttk.Spinbox(utility, textvariable=self.segment_length, from_=2, to=10, width=9, command=self.update_plan).pack(anchor="w")
-        ttk.Label(utility, text="Blocks placed per Telly cycle (starting estimate: 9)").pack(anchor="w", pady=(8, 0))
+        ttk.Label(utility, text="Blocks placed per Telly cycle (starting estimate: 8)").pack(anchor="w", pady=(8, 0))
         ttk.Spinbox(utility, textvariable=self.blocks_per_turn, from_=1, to=8, width=9, command=self.update_plan).pack(anchor="w")
         ttk.Label(utility, text="Fall / air window (blocks; planning only)").pack(anchor="w", pady=(8, 0))
         ttk.Spinbox(utility, textvariable=self.fall_blocks, from_=.5, to=5.0, increment=.25, width=9, command=self.update_plan).pack(anchor="w")
