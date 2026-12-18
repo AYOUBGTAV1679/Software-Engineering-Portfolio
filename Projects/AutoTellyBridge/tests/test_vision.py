@@ -13,6 +13,22 @@ class VisionFrameTests(unittest.TestCase):
         result=analyze_frame(frame)
         self.assertTrue(result["detected"]); self.assertIsNotNone(result["center"])
         self.assertGreaterEqual(result["score"],.35)
+    def test_candidates_include_continuity_measurement(self):
+        frame=np.zeros((720,1280,3),dtype=np.uint8)
+        frame[560:564,300:1000]=255
+        result=analyze_frame(frame)
+        self.assertTrue(result["candidates"])
+        for candidate in result["candidates"]:
+            self.assertGreaterEqual(candidate["continuity"],0.0)
+            self.assertLessEqual(candidate["continuity"],1.0)
+            self.assertIn("continuity",candidate)
+
+    def test_near_vertical_line_is_not_a_platform_edge(self):
+        frame=np.zeros((720,1280,3),dtype=np.uint8)
+        frame[300:680,620:624]=255
+        result=analyze_frame(frame)
+        self.assertFalse(result["detected"])
+
     def test_candidates_sorted(self):
         frame=np.zeros((720,1280,3),dtype=np.uint8)
         frame[500:504,150:1100]=255; frame[610:614,350:900]=180
