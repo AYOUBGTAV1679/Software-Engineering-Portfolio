@@ -13,6 +13,15 @@ user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.GetWindowTextW.restype = ctypes.c_int
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.restype = wintypes.BOOL
+user32.SetActiveWindow.argtypes = [wintypes.HWND]
+user32.SetActiveWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetCurrentThreadId.restype = wintypes.DWORD
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.AttachThreadInput.restype = wintypes.BOOL
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM), wintypes.LPARAM]
 user32.EnumWindows.restype = wintypes.BOOL
@@ -131,17 +140,44 @@ def _find_minecraft_window():
     return matches[0]["hwnd"] if matches else None
 
 
+def _request_window_focus(hwnd):
+    """Request foreground focus using a Win32 thread-input handoff."""
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False
+    foreground = user32.GetForegroundWindow()
+    target_pid = wintypes.DWORD()
+    foreground_pid = wintypes.DWORD()
+    target_tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(target_pid))
+    foreground_tid = user32.GetWindowThreadProcessId(foreground, ctypes.byref(foreground_pid)) if foreground else 0
+    current_tid = user32.GetCurrentThreadId()
+    attached_target = False
+    attached_foreground = False
+    try:
+        if target_tid and target_tid != current_tid:
+            attached_target = bool(user32.AttachThreadInput(current_tid, target_tid, True))
+        if foreground_tid and foreground_tid != current_tid and foreground_tid != target_tid:
+            attached_foreground = bool(user32.AttachThreadInput(current_tid, foreground_tid, True))
+        user32.ShowWindow(hwnd, 9)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetActiveWindow(hwnd)
+    finally:
+        if attached_foreground:
+            user32.AttachThreadInput(current_tid, foreground_tid, False)
+        if attached_target:
+            user32.AttachThreadInput(current_tid, target_tid, False)
+    return user32.GetForegroundWindow() == hwnd
+
+
 def connect_minecraft_window(hwnd=None):
-    """Remember and focus a selected Minecraft window; no process injection."""
+    """Remember a validated game HWND even when Windows blocks focus switching."""
     global _last_game_hwnd
     if hwnd is None:
         hwnd = _find_minecraft_window()
     if not hwnd or not user32.IsWindow(hwnd) or not _is_game_window(hwnd):
         return False
     _last_game_hwnd = hwnd
-    user32.ShowWindow(hwnd, 5)
-    user32.SetForegroundWindow(hwnd)
-    return minecraft_is_foreground()
+    return _request_window_focus(hwnd)
 
 
 def minecraft_window_info():
@@ -170,6 +206,4 @@ def focus_last_minecraft_window():
         _last_game_hwnd = _find_minecraft_window()
     if not _last_game_hwnd:
         return False
-    user32.ShowWindow(_last_game_hwnd, 5)  # SW_SHOW
-    user32.SetForegroundWindow(_last_game_hwnd)
-    return minecraft_is_foreground()
+    return _request_window_focus(_last_game_hwnd)
