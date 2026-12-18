@@ -119,7 +119,11 @@ class SpeedTellyPlacementSequence:
     authoritative world-state verification.
     """
     def __init__(self, stable_samples: int = 2):
-        self.stable_samples = max(1, int(stable_samples))
+        if isinstance(stable_samples, bool) or not isinstance(stable_samples, int):
+            raise ValueError("stable_samples must be a positive integer")
+        if stable_samples < 1 or stable_samples > 20:
+            raise ValueError("stable_samples must be between 1 and 20")
+        self.stable_samples = stable_samples
         self.plan: list[PlacementFace] = []
         self.index = 0
         self.expected_block_id: str | None = None
@@ -141,9 +145,15 @@ class SpeedTellyPlacementSequence:
 
     def arm(self, ledge: Vec3i, outward: str, pattern: str = "flat4",
             expected_block_id: str | None = None, rise: int = 1) -> dict:
+        if expected_block_id is not None:
+            if not isinstance(expected_block_id, str) or not expected_block_id.strip():
+                raise ValueError("expected_block_id must be a non-empty block identifier")
+            expected_block_id = expected_block_id.strip().lower()
+            if not expected_block_id.startswith("minecraft:"):
+                raise ValueError("expected_block_id must use a namespaced Minecraft identifier")
         self.plan = build_plan(ledge, outward, pattern, rise)
         self.index = 0
-        self.expected_block_id = expected_block_id.lower() if expected_block_id else None
+        self.expected_block_id = expected_block_id
         self.state = "awaiting_support_aim"
         self._signature = None
         self._samples = 0
