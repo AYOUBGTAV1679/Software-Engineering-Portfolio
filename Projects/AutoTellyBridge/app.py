@@ -15,7 +15,7 @@ from pathlib import Path
 from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, right_click, user32
 from core.vision import analyze_game_view, capture_game_frame, read_f3_coordinates, EdgeMotionTracker, VisionUnavailable
-from core.planner import GuidedBridgeSession, estimate_telly_plan
+from core.planner import GuidedBridgeSession, estimate_telly_plan, estimate_edge_aware_telly_plan
 from core.distance import EdgeDistanceCalibrator, EdgeDistanceTracker
 from core.world_state import WorldStateTracker
 from core.targeting import read_targeted_block, TargetPlacementVerifier
@@ -759,6 +759,15 @@ class App:
                         if filtered["ready"]:
                             message += (f" | edge distance ≈ {filtered['distance_blocks']:.1f} blocks "
                                         f"(calibrated median, {filtered['samples']} stable frames)")
+                            plan_check = estimate_edge_aware_telly_plan(
+                                int(self.bridge_distance.get()),
+                                int(self.segment_length.get()),
+                                int(self.blocks_per_turn.get()),
+                                filtered["distance_blocks"],
+                                edge_samples=filtered["samples"],
+                                fall_window_blocks=float(self.fall_blocks.get()))
+                            message += (f" | Telly plan: {plan_check['recommendation']} — "
+                                        f"{plan_check['note']}")
                         else:
                             message += (f" | edge distance: validating "
                                         f"{filtered['samples']}/3 stable frames")
