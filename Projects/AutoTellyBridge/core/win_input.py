@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 # Declare pointer-sized Win32 signatures explicitly for 64-bit HWND safety.
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.IsWindow.argtypes = [wintypes.HWND]
@@ -19,7 +20,7 @@ user32.SetActiveWindow.argtypes = [wintypes.HWND]
 user32.SetActiveWindow.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-user32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 user32.AttachThreadInput.restype = wintypes.BOOL
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -149,7 +150,7 @@ def _request_window_focus(hwnd):
     foreground_pid = wintypes.DWORD()
     target_tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(target_pid))
     foreground_tid = user32.GetWindowThreadProcessId(foreground, ctypes.byref(foreground_pid)) if foreground else 0
-    current_tid = user32.GetCurrentThreadId()
+    current_tid = kernel32.GetCurrentThreadId()
     attached_target = False
     attached_foreground = False
     try:
