@@ -74,3 +74,50 @@ class EdgeDistanceCalibrator:
         a, b = self.points["a"], self.points["b"]
         return (f"Calibration ready: A={a['distance']:g} blocks, B={b['distance']:g} blocks. "
                 "Estimate applies only to the calibrated view and distance interval.")
+
+
+class EdgeDistanceTracker:
+    """Require stable repeated edge observations before reporting calibrated range.
+
+    This smooths screen-space estimates only; it does not reconstruct world
+    geometry or prove that a detected line is a Minecraft block edge.
+    """
+    def __init__(self, required_samples=3, max_jump_blocks=2.0,
+                 max_sample_gap=0.75, history=5):
+        from collections import deque
+        self.required_samples = max(2, int(required_samples))
+        self.max_jump_blocks = float(max_jump_blocks)
+        self.max_sample_gap = float(max_sample_gap)
+        self.history = deque(maxlen=max(3, int(history)))
+        self.last_time = None
+
+    def reset(self):
+        self.history.clear()
+        self.last_time = None
+
+    def update(self, distance, *, stable, timestamp=None):
+        import time
+        now = time.perf_counter() if timestamp is None else float(timestamp)
+        if (not stable or isinstance(distance, bool)
+                or not isinstance(distance, (int, float))
+                or not math.isfinite(distance) or distance < 0
+                or not math.isfinite(now)):
+            self.reset()
+            return {"ready": False, "status": "edge_not_stable",
+                    "samples": 0, "distance_blocks": None}
+        if self.last_time is not None:
+            gap = now - self.last_time
+            if gap <= 0 or gap > self.max_sample_gap:
+                self.reset()
+        if self.history and abs(float(distance) - self.history[-1]) > self.max_jump_blocks:
+            self.reset()
+        self.history.append(float(distance))
+        self.last_time = now
+        count = len(self.history)
+        if count < self.required_samples:
+            return {"ready": False, "status": "collecting_stable_samples",
+                    "samples": count, "distance_blocks": None}
+        values = sorted(self.history)
+        median = values[len(values) // 2]
+        return {"ready": True, "status": "stable_calibrated_estimate",
+                "samples": count, "distance_blocks": median}
