@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "autotellybridge_companion",
+  "version": "${version}",
+  "name": "AutoTellyBridge Companion",
+  "description": "Read-only local telemetry bridge for private Minecraft practice worlds.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["io.autotellybridge.companion.AutoTellyBridgeClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.6",
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
