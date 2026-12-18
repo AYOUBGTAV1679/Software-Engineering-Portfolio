@@ -30,6 +30,25 @@ class TargetingTests(unittest.TestCase):
         tracker=PlacementEvidenceTracker(); tracker.arm(12)
         self.assertFalse(tracker.verify(12)["item_consumed"])
 
+    def test_inventory_evidence_rejects_fractional_and_boolean_counts(self):
+        tracker = PlacementEvidenceTracker()
+        for invalid in (1.5, True, -1, "2.5", None):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    tracker.arm(invalid)
+        tracker.arm(3)
+        for invalid in (1.5, True, -1, "1.5", None):
+            with self.subTest(verify_invalid=invalid):
+                with self.assertRaises(ValueError):
+                    tracker.verify(invalid)
+
+    def test_inventory_evidence_accepts_integer_text(self):
+        tracker = PlacementEvidenceTracker()
+        tracker.arm("3")
+        result = tracker.verify("2")
+        self.assertTrue(result["item_consumed"])
+        self.assertFalse(result["verified_placement"])
+
     def test_requires_arming(self):
         with self.assertRaises(RuntimeError): PlacementEvidenceTracker().verify(1)
 
