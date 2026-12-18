@@ -30,6 +30,20 @@ class SpeedTellyGeometryTests(unittest.TestCase):
     def test_bad_direction_rejected(self):
         with self.assertRaises(ValueError): build_plan((0,0,0), "diagonal")
 
+    def test_fractional_rise_is_rejected_instead_of_truncated(self):
+        with self.assertRaises(ValueError):
+            build_plan((0, 64, 0), "east", "recovery4", rise=1.5)
+
+    def test_non_integer_ledge_coordinates_are_rejected(self):
+        for ledge in ((0, 64.5, 0), (0, True, 0), (0, 64)):
+            with self.subTest(ledge=ledge):
+                with self.assertRaises(ValueError):
+                    build_plan(ledge, "east")
+
+    def test_string_rise_is_rejected(self):
+        with self.assertRaises(ValueError):
+            build_plan((0, 64, 0), "east", "recovery4", rise="2")
+
     def test_state_machine_requires_correct_support_face(self):
         seq = SpeedTellyPlacementSequence(stable_samples=2)
         seq.arm((0,64,0), "east", "flat4", "minecraft:stone")
