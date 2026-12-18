@@ -131,26 +131,33 @@ class App:
         tabs = ttk.Notebook(box)
         tabs.pack(fill="both", expand=True)
         self.mode_tabs = tabs
-        auto = ttk.Frame(tabs, padding=12)
-        utility_page = ttk.Frame(tabs)
-        utility_canvas = tk.Canvas(utility_page, bg="#090a10", highlightthickness=0)
-        utility_scrollbar = ttk.Scrollbar(utility_page, orient="vertical", command=utility_canvas.yview)
-        utility_canvas.configure(yscrollcommand=utility_scrollbar.set)
-        utility_scrollbar.pack(side="right", fill="y")
-        utility_canvas.pack(side="left", fill="both", expand=True)
-        utility = ttk.Frame(utility_canvas, padding=12)
-        utility_window = utility_canvas.create_window((0, 0), window=utility, anchor="nw")
-        utility.bind("<Configure>", lambda _e: utility_canvas.configure(
-            scrollregion=utility_canvas.bbox("all")))
-        utility_canvas.bind("<Configure>", lambda e: utility_canvas.itemconfigure(
-            utility_window, width=e.width))
-        def _utility_mousewheel(event):
-            utility_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        utility_canvas.bind_all("<MouseWheel>", _utility_mousewheel)
-        misc = ttk.Frame(tabs, padding=12)
-        tabs.add(auto, text="AUTO CLICKER")
+        def _make_scrollable_tab(tab_name):
+            page = ttk.Frame(tabs)
+            canvas = tk.Canvas(page, bg="#090a10", highlightthickness=0)
+            scrollbar = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scrollbar.set)
+            scrollbar.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="both", expand=True)
+            content = ttk.Frame(canvas, padding=12)
+            window_id = canvas.create_window((0, 0), window=content, anchor="nw")
+            content.bind("<Configure>", lambda _e, c=canvas: c.configure(
+                scrollregion=c.bbox("all")))
+            canvas.bind("<Configure>", lambda e, c=canvas, w=window_id: c.itemconfigure(
+                w, width=e.width))
+            def _wheel(event, c=canvas):
+                if event.delta:
+                    c.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            canvas.bind("<MouseWheel>", _wheel)
+            canvas.bind("<Button-4>", lambda _e, c=canvas: c.yview_scroll(-1, "units"))
+            canvas.bind("<Button-5>", lambda _e, c=canvas: c.yview_scroll(1, "units"))
+            return page, content
+
+        auto_page, auto = _make_scrollable_tab("AUTO CLICKER")
+        utility_page, utility = _make_scrollable_tab("UTILITY")
+        misc_page, misc = _make_scrollable_tab("MISC")
+        tabs.add(auto_page, text="AUTO CLICKER")
         tabs.add(utility_page, text="UTILITY")
-        tabs.add(misc, text="MISC")
+        tabs.add(misc_page, text="MISC")
 
         self.block = tk.IntVar(value=self.values.get("block_count", 20))
         self.sweep = tk.IntVar(value=self.values.get("sweep_pixels", 26))
