@@ -16,7 +16,7 @@ from core.engine import BridgeEngine, EngineConfig
 from core.win_input import minecraft_is_foreground, focus_last_minecraft_window, list_minecraft_windows, connect_minecraft_window, minecraft_window_info, right_click, user32
 from core.vision import analyze_game_view, capture_game_frame, read_f3_coordinates, EdgeMotionTracker, VisionUnavailable
 from core.planner import GuidedBridgeSession, estimate_telly_plan
-from core.distance import EdgeDistanceCalibrator
+from core.distance import EdgeDistanceCalibrator, EdgeDistanceTracker
 from core.world_state import WorldStateTracker
 from core.targeting import read_targeted_block, TargetPlacementVerifier
 from core.speed_telly import build_plan, SpeedTellyPlacementSequence
@@ -58,6 +58,7 @@ class App:
         self.speed_guided_status = tk.StringVar(value='Guided Speed Telly: stopped')
         self.expected_block_id = tk.StringVar(value='')
         self.distance_calibrator = EdgeDistanceCalibrator.from_dict(self.values.get('edge_distance_calibration'))
+        self.edge_distance_tracker = EdgeDistanceTracker(required_samples=3)
         self.distance_point_a = tk.DoubleVar(value=2.0)
         self.distance_point_b = tk.DoubleVar(value=6.0)
         self.distance_status = tk.StringVar(value=self.distance_calibrator.status())
@@ -663,6 +664,7 @@ class App:
             if self.distance_calibrator.ready:
                 self.distance_calibrator.fit()
             self.distance_status.set(self.distance_calibrator.status())
+            self.edge_distance_tracker.reset()
             messagebox.showinfo("Distance calibration", f"Captured point {label.upper()} at screen Y={y}.\n{self.distance_calibrator.status()}")
         except Exception as exc:
             messagebox.showwarning("Distance calibration", str(exc))
@@ -674,12 +676,16 @@ class App:
             messagebox.showwarning("Minecraft not found", "Open Minecraft and focus its game window first.")
             return
         self.edge_tracker.reset()
+        self.edge_distance_tracker.reset()
+        self.world_state_tracker.reset()
         self.edge_monitor_running = True
         self._edge_monitor_tick()
 
     def stop_edge_monitor(self):
         self.edge_monitor_running = False
         self.edge_tracker.reset()
+        self.edge_distance_tracker.reset()
+        self.world_state_tracker.reset()
         self.vision_status.set("Vision: live tracking stopped.")
 
 
@@ -744,10 +750,26 @@ class App:
                 if result["possible_fall_or_camera_motion"]:
                     message += " | WARNING: possible fall OR camera movement"
                 if result.get("center") and self.distance_calibrator.ready:
-                    estimate = self.distance_calibrator.estimate(result["center"][1], frame.shape[1], frame.shape[0])
-                    message += f" | edge distance ≈ {estimate:.1f} blocks (calibrated)"
+                    try:
+                        estimate = self.distance_calibrator.estimate(
+                            result["center"][1], frame.shape[1], frame.shape[0])
+                        filtered = self.edge_distance_tracker.update(
+                            estimate, stable=bool(result.get("stable")),
+                            timestamp=time.perf_counter())
+                        if filtered["ready"]:
+                            message += (f" | edge distance ≈ {filtered['distance_blocks']:.1f} blocks "
+                                        f"(calibrated median, {filtered['samples']} stable frames)")
+                        else:
+                            message += (f" | edge distance: validating "
+                                        f"{filtered['samples']}/3 stable frames")
+                    except (ValueError, RuntimeError) as exc:
+                        self.edge_distance_tracker.reset()
+                        message += f" | edge distance unavailable: {exc}"
                 elif result.get("center"):
+                    self.edge_distance_tracker.reset()
                     message += " | edge distance: calibrate A+B"
+                else:
+                    self.edge_distance_tracker.reset()
                 message += player_text
                 if use_f3 and "falling=True" in player_text:
                     message += " | F3 FALL WARNING"
