@@ -1,7 +1,7 @@
 """Deterministic click schedule for AutoTellyBridge.
 
 Inspired by the timing interface of Speed Telly's ClickCadence, but deliberately
-uses a user-selected fixed CPS instead of upstream's randomized 36/38/39 CPS.
+uses a user-selected fixed CPS in the 29–32 CPS range instead of upstream's randomized 36/38/39 CPS.
 This module only schedules timestamps; it does not send mouse input.
 GPL-3.0-only project context; see THIRD_PARTY_NOTICES.md.
 """
@@ -12,15 +12,18 @@ import math
 class ClickCadence:
     SAMPLES_PER_SECOND = 8_000  # TurnPath uses 125-microsecond samples.
 
-    def __init__(self, cps: float = 8.0):
+    MIN_CPS = 29.0
+    MAX_CPS = 32.0
+
+    def __init__(self, cps: float = 30.0):
         self.set_cps(cps)
         self._next_sample: float | None = None
 
     def set_cps(self, cps: float) -> None:
         if isinstance(cps, bool) or not isinstance(cps, (int, float)):
             raise TypeError("CPS must be numeric")
-        if not math.isfinite(cps) or not 1.0 <= cps <= 20.0:
-            raise ValueError("CPS must be between 1 and 20")
+        if not math.isfinite(cps) or not self.MIN_CPS <= cps <= self.MAX_CPS:
+            raise ValueError("CPS must be between 29 and 32")
         self.cps = float(cps)
         self._interval = self.SAMPLES_PER_SECOND / self.cps
 
