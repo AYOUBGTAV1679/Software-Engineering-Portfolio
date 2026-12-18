@@ -120,3 +120,46 @@ def estimate_telly_plan(bridge_distance: int, segment_length: int = 6,
         "segment_length": segment_length,
         "blocks_per_turn": blocks_per_turn,
     }
+
+
+def estimate_edge_aware_telly_plan(bridge_distance: int, segment_length: int,
+                                   blocks_per_turn: int, edge_distance_blocks=None,
+                                   edge_samples=0, required_edge_samples=3,
+                                   fall_window_blocks=2.0) -> dict:
+    """Combine the user's bridge settings with a validated visual edge estimate.
+
+    The estimate is advisory only. It never authorizes movement or placement;
+    screen-space distance is not authoritative Minecraft world geometry.
+    """
+    base = estimate_telly_plan(bridge_distance, segment_length, blocks_per_turn)
+    if (isinstance(fall_window_blocks, bool)
+            or not isinstance(fall_window_blocks, (int, float))
+            or not 0.5 <= fall_window_blocks <= 5.0):
+        raise ValueError("fall_window_blocks must be between 0.5 and 5")
+    base.update({"edge_distance_blocks": None, "edge_status": "unavailable",
+                 "recommendation": "MANUAL_CHECK",
+                 "note": "No stable calibrated edge distance; stop and inspect the platform manually."})
+    if (isinstance(edge_samples, bool) or not isinstance(edge_samples, int)
+            or edge_samples < required_edge_samples):
+        return base
+    if (isinstance(edge_distance_blocks, bool)
+            or not isinstance(edge_distance_blocks, (int, float))
+            or not __import__("math").isfinite(edge_distance_blocks)
+            or edge_distance_blocks < 0):
+        return base
+    distance = float(edge_distance_blocks)
+    base["edge_distance_blocks"] = round(distance, 2)
+    base["edge_status"] = "stable_calibrated_visual_estimate"
+    if distance <= fall_window_blocks:
+        base["recommendation"] = "STOP_AND_CHECK"
+        base["note"] = ("Estimated edge is within the configured fall window. "
+                        "Do not rely on automation; stop and inspect the world manually.")
+    elif distance <= fall_window_blocks + 2.0:
+        base["recommendation"] = "CAUTION"
+        base["note"] = ("Estimated edge is approaching the fall window. "
+                        "Use a manually supervised check before continuing.")
+    else:
+        base["recommendation"] = "PLAN_ONLY"
+        base["note"] = ("Estimate is outside the configured fall window. "
+                        "This is planning information, not permission to move or place.")
+    return base
