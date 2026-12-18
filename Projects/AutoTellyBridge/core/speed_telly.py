@@ -70,8 +70,12 @@ def build_plan(ledge: Vec3i, outward: str, pattern: str = "flat4",
         raise ValueError("outward must be north, south, east, or west")
     if pattern not in {"flat4", "speed5", "flat_speed5", "recovery4"}:
         raise ValueError("unknown Speed Telly pattern")
-    if isinstance(rise, bool) or not 1 <= int(rise) <= 3:
+    if (not isinstance(ledge, (tuple, list)) or len(ledge) != 3
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in ledge)):
+        raise ValueError("ledge must contain exactly three integer block coordinates")
+    if isinstance(rise, bool) or not isinstance(rise, int) or not 1 <= rise <= 3:
         raise ValueError("rise must be an integer from 1 to 3")
+    ledge = tuple(ledge)
     d = DIRECTIONS[outward]
     p = lambda n: add(ledge, scale(d, n))
     if pattern == "flat4":
