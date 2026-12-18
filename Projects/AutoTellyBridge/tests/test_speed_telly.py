@@ -30,6 +30,26 @@ class SpeedTellyGeometryTests(unittest.TestCase):
     def test_bad_direction_rejected(self):
         with self.assertRaises(ValueError): build_plan((0,0,0), "diagonal")
 
+    def test_sequence_stability_count_must_be_bounded_integer(self):
+        for value in (0, 21, 1.5, True, "2"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    SpeedTellyPlacementSequence(stable_samples=value)
+
+    def test_expected_block_id_must_be_namespaced_identifier(self):
+        for value in ("", "stone", 123, True):
+            with self.subTest(value=value):
+                sequence = SpeedTellyPlacementSequence()
+                with self.assertRaises(ValueError):
+                    sequence.arm((0, 64, 0), "east", expected_block_id=value)
+
+    def test_arm_rejects_invalid_configuration_without_arming(self):
+        sequence = SpeedTellyPlacementSequence()
+        with self.assertRaises(ValueError):
+            sequence.arm((0, 64, 0), "east", expected_block_id="stone")
+        self.assertEqual(sequence.state, "idle")
+        self.assertIsNone(sequence.current)
+
     def test_fractional_rise_is_rejected_instead_of_truncated(self):
         with self.assertRaises(ValueError):
             build_plan((0, 64, 0), "east", "recovery4", rise=1.5)
