@@ -635,6 +635,9 @@ class App:
             self._focus_wait_deadline = time.monotonic() + 45.0
             self.connection_status.set("Window saved — click Minecraft now: " + title[:40])
             self.root.after(100, self._poll_minecraft_focus)
+        except Exception as exc:
+            self.connection_status.set("Minecraft: connection error")
+            messagebox.showerror("Minecraft connection", str(exc))
 
     def _poll_minecraft_focus(self):
         """Complete the handshake only when the selected Minecraft HWND is foreground."""
