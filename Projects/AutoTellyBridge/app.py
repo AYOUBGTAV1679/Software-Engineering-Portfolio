@@ -53,6 +53,9 @@ class App:
                 value = stored_binds.get(action)
                 if isinstance(value, int) and not isinstance(value, bool) and 0x08 <= value <= 0xFE:
                     self.keybinds[action] = value
+        self.telly_mode = tk.StringVar(value=self.values.get("telly_mode", "normal"))
+        if self.telly_mode.get() not in ("normal", "speed"):
+            self.telly_mode.set("normal")
         self._keybind_capture = None
         self._keybind_labels = {}
         self.engine = BridgeEngine(self.on_status)
@@ -116,8 +119,18 @@ class App:
         tk.Label(status, textvariable=self.status, bg="#171522", fg="#9ee7b4", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         tk.Label(status, textvariable=self.progress, bg="#171522", fg="#d2cce8").pack(anchor="w", pady=(3, 0))
 
+        mode_bar = ttk.LabelFrame(box, text="BRIDGE MODE", padding=(10, 6))
+        mode_bar.pack(fill="x", pady=(0, 8))
+        ttk.Radiobutton(mode_bar, text="NORMAL TELLY", value="normal",
+                        variable=self.telly_mode, command=self.change_telly_mode).pack(side="left", padx=(4, 18))
+        ttk.Radiobutton(mode_bar, text="SPEED TELLY", value="speed",
+                        variable=self.telly_mode, command=self.change_telly_mode).pack(side="left")
+        self.mode_hint = tk.StringVar(value="Normal Telly selected — use the Auto Clicker tab.")
+        ttk.Label(mode_bar, textvariable=self.mode_hint, style="Sub.TLabel").pack(side="right")
+
         tabs = ttk.Notebook(box)
         tabs.pack(fill="both", expand=True)
+        self.mode_tabs = tabs
         auto = ttk.Frame(tabs, padding=12)
         utility = ttk.Frame(tabs, padding=12)
         misc = ttk.Frame(tabs, padding=12)
@@ -535,6 +548,22 @@ class App:
                 "Tune in a safe practice world.")
         except (ValueError, tk.TclError):
             self.plan_status.set("Enter valid distances and block counts.")
+
+    def change_telly_mode(self):
+        """Switch the visible workflow without deleting either mode's settings."""
+        if self.telly_mode.get() == "speed":
+            self.mode_tabs.select(1)
+            self.mode_hint.set("Speed Telly selected — use the Utility tab's guided sequence.")
+        else:
+            self.mode_tabs.select(0)
+            self.mode_hint.set("Normal Telly selected — use the Auto Clicker tab.")
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+            data["telly_mode"] = self.telly_mode.get()
+            CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            self.values.update(data)
+        except (OSError, ValueError, TypeError):
+            pass
 
     def config(self):
         self._cps_changed()
